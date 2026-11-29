@@ -22,7 +22,9 @@ export function CardPickModal({
     if (single) return onSubmit([id]);
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < prompt.max ? [...p, id] : p));
   };
-  const ok = picked.length >= prompt.min && picked.length <= prompt.max;
+  const totalWingspan = picked.reduce((t, id) => t + (Number(getBird(id).Wingspan) || 0), 0);
+  const withinLimit = prompt.maxTotalWingspan == null || totalWingspan < prompt.maxTotalWingspan;
+  const ok = picked.length >= prompt.min && picked.length <= prompt.max && withinLimit;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center overflow-auto py-6" onClick={(e) => e.stopPropagation()}>
@@ -30,6 +32,12 @@ export function CardPickModal({
         <div className="text-yellow-300 text-xl">{prompt.text}</div>
         <div className="text-white/60 text-sm -mt-3">
           {single ? "Click a card" : `Choose ${prompt.min === prompt.max ? prompt.min : `${prompt.min}–${prompt.max}`} (${picked.length} selected)`}
+          {prompt.maxTotalWingspan != null && (
+            <span className={withinLimit ? "text-white/60" : "text-red-400"}>
+              {" "}
+              · total wingspan {totalWingspan}cm (must be under {prompt.maxTotalWingspan}cm)
+            </span>
+          )}
         </div>
         <div className="flex gap-3 flex-wrap justify-center">
           {prompt.cards.map((id) => {

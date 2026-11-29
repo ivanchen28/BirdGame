@@ -132,9 +132,33 @@ function compact(f: Spent): Payment {
  * or (with `wildPool`) cached food that a power lets you spend as any non-nectar food.
  * Dominated payments (spending a superset of another payment) are removed.
  */
-export function paymentOptions(bird: BirdCard, supply: FoodSupply, wildPool = 0): Payment[] {
+/** The parts of a bird card that matter for paying its food cost. */
+export type FoodCost = { Food: BirdCard["Food"] | string[] | null; OrFoodCost: boolean };
+
+export function paymentOptions(bird: FoodCost, supply: FoodSupply, wildPool = 0): Payment[] {
   const tokens = (bird.Food ?? []) as Req[];
   if (tokens.length === 0) return [{}];
+  const all = [...allPayments(bird, supply, wildPool, 400).values()];
+  const dominated = (a: Spent, b: Spent) =>
+    // a is dominated by b if b spends <= a in every type and strictly less overall
+    FoodTypes.every((t) => b[t] <= a[t]) && b.wild <= a.wild && total(b) < total(a);
+  const kept = all.filter((a) => !all.some((b) => b !== a && dominated(a, b)));
+  // Prefer: fewest food, then no cached food, then no nectar.
+  kept.sort((a, b) => total(a) - total(b) || a.wild - b.wild || a.nectar - b.nectar || key(a).localeCompare(key(b)));
+  return kept.slice(0, 24).map(compact);
+}
+
+/** Is this exact set of food a legal way to pay the cost from this supply? */
+export function isValidPayment(bird: FoodCost, supply: FoodSupply, wildPool: number, payment: Payment): boolean {
+  const tokens = (bird.Food ?? []) as Req[];
+  if (tokens.length === 0) return total(payment) === 0;
+  for (const f of FoodTypes) if ((payment[f] ?? 0) > supply[f]) return false;
+  if ((payment.wild ?? 0) > wildPool) return false;
+  return allPayments(bird, supply, wildPool, 20000).has(key(payment));
+}
+
+function allPayments(bird: FoodCost, supply: FoodSupply, wildPool: number, limit: number): Map<string, Spent> {
+  const tokens = (bird.Food ?? []) as Req[];
   const requirementSets: Req[][] = bird.OrFoodCost ? [...new Set(tokens)].map((t) => [t]) : [tokens];
 
   const results = new Map<string, Spent>();
@@ -143,7 +167,7 @@ export function paymentOptions(bird: BirdCard, supply: FoodSupply, wildPool = 0)
     for (let j = i; j < FoodTypes.length; j++) pairs.push([FoodTypes[i], FoodTypes[j]]);
 
   const walk = (reqs: Req[], idx: number, remaining: FoodSupply, wildLeft: number, spent: Spent) => {
-    if (results.size > 400) return;
+    if (results.size > limit) return;
     if (idx === reqs.length) {
       results.set(key(spent), { ...spent });
       return;
@@ -170,15 +194,7 @@ export function paymentOptions(bird: BirdCard, supply: FoodSupply, wildPool = 0)
   };
 
   for (const reqs of requirementSets) walk(reqs, 0, { ...supply }, wildPool, { ...emptyFood(), wild: 0 });
-
-  const all = [...results.values()];
-  const dominated = (a: Spent, b: Spent) =>
-    // a is dominated by b if b spends <= a in every type and strictly less overall
-    FoodTypes.every((t) => b[t] <= a[t]) && b.wild <= a.wild && total(b) < total(a);
-  const kept = all.filter((a) => !all.some((b) => b !== a && dominated(a, b)));
-  // Prefer: fewest food, then no cached food, then no nectar.
-  kept.sort((a, b) => total(a) - total(b) || a.wild - b.wild || a.nectar - b.nectar || key(a).localeCompare(key(b)));
-  return kept.slice(0, 24).map(compact);
+  return results;
 }
 
 // ── Columns (a sideways bird covers 2 columns) ──

@@ -31,6 +31,7 @@ export function HummingbirdCardDisplay({ card, cardHeight = CARD_HEIGHT }: Hummi
 
   return (
     <div
+      data-card={`hummingbird:${card.id}`}
       className="relative bg-no-repeat rounded-lg overflow-hidden shadow-xl bg-[#f5f6f1]"
       style={{
         width: cardWidth,

@@ -116,7 +116,19 @@ export type Prompt = PromptCommon &
     | { kind: "action"; options: ActionChoice[] }
     | { kind: "handBird"; options: number[] }
     | { kind: "habitat"; options: HabitatType[]; birdId: number }
-    | { kind: "payment"; options: (Partial<FoodSupply> & { wild?: number })[]; birdId: number }
+    | {
+        kind: "payment";
+        /** A few legal payments (used by the random bot; the UI builds its own). */
+        options: (Partial<FoodSupply> & { wild?: number })[];
+        birdId: number;
+        /** The cost being paid (after any discounts). */
+        cost: string[];
+        orCost: boolean;
+        /** Food available to pay with (supply + spendable cached food). */
+        pool: FoodSupply;
+        /** Cached food usable as any food. */
+        wildPool: number;
+      }
     | { kind: "boardBird"; options: BirdRef[]; purpose: string; owner?: number }
     | { kind: "feeder"; options: (FeederPick | "reroll")[]; remaining: number; canReroll: boolean }
     | { kind: "draw"; options: (number | "deck")[]; remaining: number }
@@ -136,6 +148,8 @@ export type Prompt = PromptCommon &
         cards: number[];
         min: number;
         max: number;
+        /** Optional extra rule: total wingspan of the chosen cards must be below this. */
+        maxTotalWingspan?: number;
       }
   );
 
