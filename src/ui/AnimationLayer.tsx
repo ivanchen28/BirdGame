@@ -69,9 +69,11 @@ function flyGhost(layer: HTMLElement, ev: GameEvent & { from: string[]; to: stri
   const content = ghostContent(ev);
   const fromEl = findAnchor(ev.from);
   const toEl = findAnchor(ev.to);
-  if (!content || !fromEl || !toEl || ms === 0) return Promise.resolve();
-  const a = center(fromEl);
-  const b = center(toEl);
+  if (!content || (!fromEl && !toEl) || ms === 0) return Promise.resolve();
+  // With no on-screen source (e.g. the general supply) the piece pops in at its target;
+  // with no target it fades away where it was.
+  const a = center((fromEl ?? toEl)!);
+  const b = center((toEl ?? fromEl)!);
   const ghost = document.createElement("div");
   ghost.innerHTML = content.html;
   Object.assign(ghost.style, {
@@ -86,6 +88,17 @@ function flyGhost(layer: HTMLElement, ev: GameEvent & { from: string[]; to: stri
   layer.appendChild(ghost);
   const dx = b.x - a.x;
   const dy = b.y - a.y;
+  if (!fromEl || !toEl) {
+    const appear = !fromEl;
+    const pop = ghost.animate(
+      [
+        { transform: `translateY(${appear ? -18 : 0}px) scale(${appear ? 0.4 : 1})`, opacity: appear ? 0 : 1 },
+        { transform: `translateY(${appear ? 0 : -18}px) scale(${appear ? 1 : 0.4})`, opacity: appear ? 1 : 0 },
+      ],
+      { duration: ms * 0.7, easing: "ease-out" },
+    );
+    return settle(pop, ms * 0.7).then(() => ghost.remove());
+  }
   const anim = ghost.animate(
     [
       { transform: "translate(0,0) scale(0.9)", opacity: 0.6 },

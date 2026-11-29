@@ -239,6 +239,11 @@ const BirdSlot: React.FC<{
   );
 };
 
+/** Height of the "play a bird" strip, and of each habitat row (fits a 225.5px played card). */
+const HEADER_H = 36;
+const ROW_H = 720 * 0.315;
+const ROW_GAP = 4;
+
 interface GameBoardProps {
   player: Player;
   playerIndex: number;
@@ -272,28 +277,25 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const isBirdTarget = (habitat: HabitatType, index: number) =>
     !!birdTargets?.some((r) => r.habitat === habitat && r.index === index);
   return (
-    <div
-      {...anchor(`board:${p}`)}
-      className="relative rounded-xl overflow-hidden shadow-lg"
-      style={{
-        height: "720px",
-        minWidth: "1020px",
-        backgroundImage: `url(${boardBg})`,
-        backgroundSize: "cover",
-        backgroundPosition: "left center",
-      }}
-    >
+    <div {...anchor(`board:${p}`)} className="relative rounded-xl overflow-hidden shadow-lg" style={{ minWidth: "1020px" }}>
+      {/* The "play a bird" bar has its own strip; the habitat art starts below it. */}
+      <div className="absolute inset-x-0 top-0 bg-emerald-950/90 border-b border-white/15" style={{ height: HEADER_H }} />
+      <div
+        className="absolute inset-x-0 bottom-0"
+        style={{ top: HEADER_H, backgroundImage: `url(${boardBg})`, backgroundSize: "cover", backgroundPosition: "left center" }}
+      />
       {/* Layout: unified grid with hummingbird + bird columns */}
       <div
-        className="h-full grid gap-1 px-1 pb-1"
+        className="relative grid gap-1 px-1 pb-1"
         style={{
-          gridTemplateRows: `4% repeat(3, 31.5%)`,
+          rowGap: ROW_GAP,
+          gridTemplateRows: `${HEADER_H}px repeat(3, ${ROW_H}px)`,
           gridTemplateColumns: `auto repeat(${5}, auto) auto`,
         }}
       >
         {/* Egg cost header row */}
         {/* Play a Bird - first header cell */}
-        <div className="flex items-center gap-2 px-1 pt-1" {...anchor(`pab:${p}`)}>
+        <div className="flex items-center gap-2 px-1" {...anchor(`pab:${p}`)}>
           <img src={habitatUrl("play_a_bird")} alt="play a bird" className="h-5 drop-shadow" />
           <span
             className="text-white drop-shadow whitespace-nowrap"
@@ -314,7 +316,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             <div key={`eggcost-${col}`} className="w-full flex justify-center">
               <div
                 key={`egg-${col + 1}`}
-                className="flex justify-center gap-0.5 -mt-0.5 pt-2 bg-black/10 rounded-b w-[50px]"
+                className="flex justify-center items-center gap-0.5 h-full"
               >
                 {Array.from({ length: count }, (_, i) => (
                   <img key={i} src={iconUrl("egg")} alt="egg" className="h-5 drop-shadow" />
@@ -421,13 +423,15 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   </span>
                 </div>
                 {/* Used action cubes */}
-                {player.habitats[HabitatTypes[row]].actionCubes > 0 && (
-                  <div className="flex items-center gap-1 self-start pl-1" style={{ position: "relative", zIndex: 5 }}>
-                    {Array.from({ length: player.habitats[HabitatTypes[row]].actionCubes }, (_, i) => (
-                      <ActionCube key={i} color={player.cubeColor} size={24} />
-                    ))}
-                  </div>
-                )}
+                <div
+                  {...anchor(`used:${p}:${HabitatTypes[row]}`)}
+                  className="flex items-center gap-1 self-start pl-1 min-h-[24px] min-w-[24px]"
+                  style={{ position: "relative", zIndex: 5 }}
+                >
+                  {Array.from({ length: player.habitats[HabitatTypes[row]].actionCubes }, (_, i) => (
+                    <ActionCube key={i} color={player.cubeColor} size={24} />
+                  ))}
+                </div>
               </div>
               {/* Hummingbird slot */}
               <div
@@ -438,6 +442,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   const h = HabitatTypes[row];
                   const hbId = player.habitats[h].hummingbird;
                   const isTarget = !!hbTargets?.includes(h);
+                  const cube =
+                    player.habitats[h].activeCube === 0 ? (
+                      <div className="absolute top-2 left-1/2 -translate-x-1/2 pointer-events-none" style={{ zIndex: 50 }}>
+                        <ActionCube color={player.cubeColor} size={28} />
+                      </div>
+                    ) : null;
                   const click = isTarget
                     ? (e: React.MouseEvent) => {
                         e.stopPropagation();
@@ -456,13 +466,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                         onClick={click}
                       >
                         <HummingbirdCardDisplay card={hbCard} cardHeight={slotHeight} />
+                        {cube}
                       </div>
                     );
                   }
                   return (
                     <div
                       {...anchor(`hb:${p}:${h}`)}
-                      className={`rounded-lg border-2 z-10 ${
+                      className={`relative rounded-lg border-2 z-10 ${
                         isTarget
                           ? "border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] cursor-pointer bg-black/20"
                           : "border-white/40 bg-black/10"
@@ -472,7 +483,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                         height: `${HUMMINGBIRD_SCALE * 100}%`,
                       }}
                       onClick={click}
-                    />
+                    >
+                      {cube}
+                    </div>
                   );
                 })()}
                 <div className="flex items-center gap-1 mt-0.5">
@@ -581,7 +594,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             {actionTargets.includes("playBird") && (
               <div
                 className="absolute rounded-lg border-2 border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] bg-yellow-400/10 cursor-pointer transition-colors hover:bg-yellow-400/25"
-                style={{ top: 0, left: 0, right: 0, height: "4%", zIndex: 20 }}
+                style={{ top: 0, left: 0, right: 0, height: HEADER_H, zIndex: 20 }}
                 onClick={(e) => {
                   e.stopPropagation();
                   onAction?.("playBird");
@@ -593,7 +606,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 <div
                   key={`cube-overlay-${h}`}
                   className="absolute rounded-lg border-2 border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] bg-yellow-400/10 cursor-pointer transition-colors hover:bg-yellow-400/25"
-                  style={{ top: `calc(4% + ${row} * 31.5%)`, left: 0, right: 0, height: "31.5%", zIndex: 20 }}
+                  style={{ top: HEADER_H + ROW_GAP + row * (ROW_H + ROW_GAP), left: 0, right: 0, height: ROW_H, zIndex: 20 }}
                   onClick={(e) => {
                     e.stopPropagation();
                     onAction?.(h);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getBird, getBonus, getGoal, getHummingbird } from "../cardLookup";
+import { getBird, getBonus, getGoal } from "../cardLookup";
 import { BirdCardDisplay } from "../components/BirdCardDisplay";
 import { BirdDeck } from "../components/BirdDeck";
 import { BirdDiscardPile } from "../components/BirdDiscardPile";
@@ -8,25 +8,22 @@ import { BirdTray } from "../components/BirdTray";
 import { BonusCardDisplay } from "../components/BonusCardDisplay";
 import { BonusDeck } from "../components/BonusDeck";
 import { BonusDiscardPile } from "../components/BonusDiscardPile";
-import { CardDock } from "../components/CardDock";
 import { CardListModal } from "../components/CardListModal";
 import { GameBoard } from "../components/GameBoard";
-import { HummingbirdCardDisplay } from "../components/HummingbirdCardDisplay";
 import { HummingbirdDeck } from "../components/HummingbirdDeck";
-import { HummingbirdDiscardPile } from "../components/HummingbirdDiscardPile";
 import { HummingbirdTrack } from "../components/HummingbirdTrack";
 import { HummingbirdTray } from "../components/HummingbirdTray";
 import { PersonalSupplyDisplay } from "../components/PersonalSupplyDisplay";
 import { RoundEndGoalBoard } from "../components/RoundEndGoalBoard";
 import type { FeederPick, Prompt } from "../engine/types";
-import { foodUrl, iconUrl } from "../icons";
 import type { GameInfo } from "../liveblocks.config";
 import { useGame } from "../net/useGame";
-import type { BirdCard, BonusCard, HummingbirdCard, RoundEndSpot } from "../types";
+import type { BirdCard, BonusCard, RoundEndSpot } from "../types";
 import { anchor } from "./anchors";
 import { randomAnswer } from "../engine/bot";
 import { AnimationLayer } from "./AnimationLayer";
 import { CardPickModal } from "./CardPickModal";
+import { HandRow } from "./HandRow";
 import { FinalScores } from "./FinalScores";
 import { Draggable, resetLayout, useLayoutChanged } from "./Draggable";
 import { SidePanel, type HoverCard } from "./SidePanel";
@@ -71,7 +68,7 @@ export function GameScreen({
   const [speed, setSpeed] = useState(() => Number(localStorage.getItem("wingspan-speed") ?? 1));
   const [viewing, setViewing] = useState<number>(myIndex ?? 0);
   const [follow, setFollow] = useState(true);
-  const [discardModal, setDiscardModal] = useState<"bird" | "bonus" | "hummingbird" | null>(null);
+  const [discardModal, setDiscardModal] = useState<"bird" | "bonus" | null>(null);
   const [showFinal, setShowFinal] = useState(true);
   const [hover, setHover] = useState<HoverCard | null>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
@@ -191,7 +188,6 @@ export function GameScreen({
   const trackTargets = onMine && prompt?.kind === "group" ? prompt.options : undefined;
   const setupWaiting = view.pending.filter((p) => p.kind === "setup").map((p) => state.players[p.player].name);
 
-  const goal = state.roundEndGoalIds[state.round];
 
   return (
     <div
@@ -250,16 +246,6 @@ export function GameScreen({
                     canReroll={prompt?.kind === "feeder" && prompt.canReroll}
                     onReroll={() => answer("reroll")}
                   />
-                  <div className="flex items-center gap-3">
-                    <div {...anchor("foodBank")} className="flex items-center gap-1 rounded-full bg-black/30 px-3 py-1" title="Food supply">
-                      {(["invertebrate", "seed", "fruit", "fish", "rodent", "nectar"] as const).map((f) => (
-                        <img key={f} src={foodUrl(f)} className="h-5" />
-                      ))}
-                    </div>
-                    <div {...anchor("eggBank")} className="rounded-full bg-black/30 p-1.5" title="Egg supply">
-                      <img src={iconUrl("egg")} className="h-6" />
-                    </div>
-                  </div>
                 </Draggable>
                 <Draggable id="track" label="hummingbird track">
                   <HummingbirdTrack player={viewed} playerIndex={viewing} targets={trackTargets} onPick={(g) => answer(g)} />
@@ -309,9 +295,6 @@ export function GameScreen({
                       currentRound={state.phase === "playing" ? state.round : undefined}
                       cancelled={state.goalCancelled}
                     />
-                    {goal != null && state.phase === "playing" && (
-                      <div className="text-white/70 text-xs max-w-[260px]">This round: {getGoal(goal).Goal.replace(/\[|\]/g, "")}</div>
-                    )}
                   </Draggable>
                 </div>
                 <Draggable id="tray" label="bird tray">
@@ -341,13 +324,6 @@ export function GameScreen({
                         disabled={!hbDeckTarget}
                       />
                     </div>
-                    <div {...anchor("hbDiscard")}>
-                      <HummingbirdDiscardPile
-                        cards={state.hummingbirdDiscard.map(getHummingbird)}
-                        width={DECK_HB_WIDTH}
-                        onClick={() => state.hummingbirdDiscard.length > 0 && setDiscardModal("hummingbird")}
-                      />
-                    </div>
                   </div>
                 </Draggable>
               </div>
@@ -362,12 +338,12 @@ export function GameScreen({
             <div className="flex-1 min-w-0">
               {viewedIsMe ? (
                 dockItems.length > 0 ? (
-                  <CardDock items={dockItems} baseHeight={HAND_CARD_HEIGHT} maxScale={1.8} />
+                  <HandRow items={dockItems} cardHeight={HAND_CARD_HEIGHT} />
                 ) : (
                   <div className="text-white/40 px-4">Your hand is empty</div>
                 )
               ) : backItems.length > 0 ? (
-                <CardDock items={backItems} baseHeight={HAND_CARD_HEIGHT} maxScale={1} />
+                <HandRow items={backItems} cardHeight={HAND_CARD_HEIGHT} />
               ) : (
                 <div className="text-white/40 px-4">{viewed.name}'s hand is empty</div>
               )}
@@ -456,14 +432,6 @@ export function GameScreen({
           title="Bonus discard pile"
           cards={state.bonusDiscard.map(getBonus)}
           renderCard={(card, h) => <BonusCardDisplay card={card as BonusCard} cardHeight={h} />}
-          onClose={() => setDiscardModal(null)}
-        />
-      )}
-      {discardModal === "hummingbird" && (
-        <CardListModal
-          title="Hummingbird discard pile"
-          cards={state.hummingbirdDiscard.map(getHummingbird)}
-          renderCard={(card, h) => <HummingbirdCardDisplay card={card as HummingbirdCard} cardHeight={h} />}
           onClose={() => setDiscardModal(null)}
         />
       )}

@@ -2,6 +2,7 @@ import { allBirdIds, allBonusIds, allGoalIds, allHummingbirdIds, getGoal } from 
 import { BaseFaces, createPlayer, FoodTypes, HabitatTypes, NectarFaces, type Die, type HabitatType, type Player } from "../types";
 import { ask, askAll, type Engine, type Flow, type GameSetup } from "./engine";
 import {
+  allRefs,
   A,
   birdsAt,
   chooseCards,
@@ -30,7 +31,7 @@ import {
 } from "./ops";
 import { activateBrown, gameEndPowers, pinkPass, roundEndPowers } from "./powers";
 import { randInt, seedRng, shuffleInPlace, type RngState } from "./rng";
-import { ACTION_LABEL, birdsWithEggs, columnOf, MAT, slotsUsed, totalFood } from "./rules";
+import { ACTION_LABEL, birdsWithEggs, columnOf, eggSpace, MAT, slotsUsed, totalFood } from "./rules";
 import { bonusScore, finalScores, scoreGoal } from "./scoring";
 import type { ActionChoice, Answer, BirdRef, ChoiceOption, GameState, SetupAnswer } from "./types";
 
@@ -195,9 +196,22 @@ function* turnFlow(g: Engine, p: number): Flow {
     yield* habitatAction(g, p, choice);
   }
   yield* endOfTurnDiscards(g, p);
+  settleCubes(g, p);
   refillTray(g);
   refillGarden(g);
   yield* pinkPass(g, p);
+}
+
+/** End of turn: an action cube still on a hummingbird space moves to the bottom of its row. */
+function settleCubes(g: Engine, p: number) {
+  const pl = g.state.players[p];
+  for (const h of HabitatTypes) {
+    const hab = pl.habitats[h];
+    if (hab.activeCube == null) continue;
+    hab.activeCube = null;
+    hab.actionCubes++;
+    g.emit({ t: "cube", color: pl.cubeColor, from: A.hb(p, h), to: A.usedCubes(p, h) });
+  }
 }
 
 function birdsPlayable(pl: Player): boolean {
@@ -215,8 +229,11 @@ function* endOfTurnDiscards(g: Engine, p: number): Flow {
 
 // ── Gain food / lay eggs / draw cards ──
 
-function tradeOptions(h: HabitatType, pl: Player): ChoiceOption[] {
+function tradeOptions(h: HabitatType, pl: Player, s: GameState): ChoiceOption[] {
   const opts: ChoiceOption[] = [];
+  // Only offer an exchange whose extra egg / card could actually be gained.
+  if (h === "grassland" && !allRefs(pl).some((r) => eggSpace(pl, r) > 0)) return opts;
+  if (h === "wetland" && s.birdDeck.length + s.birdDiscard.length === 0) return opts;
   const hasEggs = birdsWithEggs(pl).length > 0;
   if (h === "forest" && pl.birdHand.length > 0) opts.push({ value: "card", label: "Discard 1 card → +1 food" });
   if (h === "grassland") {
@@ -267,10 +284,17 @@ export function* habitatAction(g: Engine, p: number, h: HabitatType): Flow {
     }
   }
 
-  // Optional bonus trades for this column
-  let bonus = 0;
+  // The space's action
+  const gainOne = function* (amount: number) {
+    if (h === "forest") yield* gainFromFeeder(g, p, amount);
+    else if (h === "grassland") yield* layEggs(g, p, amount);
+    else yield* drawCards(g, p, amount);
+  };
+  yield* gainOne(MAT.baseAmount[col]);
+
+  // Then the optional exchange(s) on this space for one more
   for (let t = 0; t < MAT.tradeTimes(h, col); t++) {
-    const opts = tradeOptions(h, pl);
+    const opts = tradeOptions(h, pl, g.state);
     if (opts.length === 0) break;
     const choice = yield* ask<string>(p, { kind: "choice", text: "Use the bonus on this space?", options: opts }, { noAuto: true });
     if (choice === "skip") break;
@@ -297,22 +321,20 @@ export function* habitatAction(g: Engine, p: number, h: HabitatType): Flow {
       spendFood(g, p, "nectar", h);
       record(g, p, { t: "upgrade", kind: "food", food: "nectar" });
     }
-    bonus++;
+    yield* gainOne(1);
   }
-
-  const amount = MAT.baseAmount[col] + bonus;
-  if (h === "forest") yield* gainFromFeeder(g, p, amount);
-  else if (h === "grassland") yield* layEggs(g, p, amount);
-  else yield* drawCards(g, p, amount);
 
   // Brown powers, right to left (birds are looked up by id, since powers can move birds).
   const ids = birdsAt(pl, h)
     .map((b) => b.id)
     .reverse();
   const finalHabitat = yield* brownPass(g, p, h, ids);
-  pl.habitats[finalHabitat].actionCubes++;
 
-  // Then one hummingbird action for this habitat
+  // Then one hummingbird action for this habitat: the cube waits on the hummingbird space
+  // and drops to the bottom of the row at the end of the turn.
+  const fh = pl.habitats[finalHabitat];
+  fh.activeCube = 0;
+  g.emit({ t: "cube", color: pl.cubeColor, from: A.slot(p, finalHabitat, finalHabitat === h ? fh.birds.length : 0), to: A.hb(p, finalHabitat) });
   yield* hummingbirdAction(g, p, finalHabitat);
 }
 

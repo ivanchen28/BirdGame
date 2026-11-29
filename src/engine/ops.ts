@@ -49,6 +49,7 @@ export const A = {
   hb: (p: number, h: HabitatType) => [`hb:${p}:${h}`, `board:${p}`, `ptab:${p}`],
   nectar: (p: number, h: HabitatType) => [`nectar:${p}:${h}`, `board:${p}`, `ptab:${p}`],
   cubes: (p: number) => [`cubes:${p}`, `ptab:${p}`],
+  usedCubes: (p: number, h: HabitatType) => [`used:${p}:${h}`, `nectar:${p}:${h}`, `board:${p}`, `ptab:${p}`],
   pab: (p: number) => [`pab:${p}`, `board:${p}`, `ptab:${p}`],
   track: (p: number, g: HummingbirdGroup, row: number) => [`track:${p}:${g}:${row}`, `track:${p}`, `ptab:${p}`],
   deck: ["deck"],
@@ -1021,23 +1022,19 @@ export function* hummingbirdAction(
   hab.hummingbird = null;
   g.emit({ t: "card", kind: "hummingbird", cardId: id, faceUp: true, from: A.hb(p, h), to: A.garden(slot) });
   g.logLine(`${pl.name} returned a ${hb["Common name"]} to the garden.`, p);
-  // Advance the token of the returned hummingbird or of the one it now covers — the player picks.
+  // Advance the token of the returned hummingbird's group or of the one it now covers — picked on the track.
   let group: HummingbirdGroup = hb.Group;
   if (covered != null) {
     const cov = getHummingbird(covered);
-    const pick = yield* ask<string>(
-      p,
-      {
-        kind: "choice",
-        text: "Advance which hummingbird's token?",
-        options: [
-          { value: "returned", label: `${hb["Common name"]} (${hb.Group}) — returned` },
-          { value: "covered", label: `${cov["Common name"]} (${cov.Group}) — covered` },
-        ],
-      },
-      { noAuto: true },
-    );
-    if (pick === "covered") group = cov.Group;
+    const options = [...new Set([hb.Group, cov.Group])];
+    group = (yield* ask<HummingbirdGroup>(p, {
+      kind: "group",
+      text:
+        options.length > 1
+          ? `Advance the ${hb.Group} token (returned) or the ${cov.Group} token (covered)`
+          : `Advance the ${hb.Group} token`,
+      options,
+    }))!;
   }
   yield* advanceTrack(g, p, group);
   return true;

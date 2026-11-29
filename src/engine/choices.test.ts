@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { getBird, getHummingbird } from "../cardLookup";
+import { allBirdIds, getBird, getHummingbird } from "../cardLookup";
 import { Engine } from "./engine";
-import { createGameState } from "./flow";
+import { createGameState, habitatAction } from "./flow";
 import { createEngine } from "./game";
 import { hummingbirdAction, playBird } from "./ops";
+import { isSideways } from "./rules";
+import { toPlayedBirdState } from "../types";
 import type { GameState } from "./types";
 
 function playing(): GameState {
@@ -48,23 +50,57 @@ describe("player choices are never skipped", () => {
     expect(e.state.players[0].food.nectar).toBe(1);
   });
 
-  it("returning a hummingbird asks whether to advance the returned or the covered bird's token", () => {
+  it("returning a hummingbird asks (on the track) whether to advance the returned or the covered group", () => {
     const s = playing();
     const pl = s.players[0];
     const mine = pl.habitats.grassland.hummingbird!;
-    const slot = s.hummingbirdTray.findIndex((st) => st.length > 0);
+    const myGroup = getHummingbird(mine).Group;
+    // A garden space whose top hummingbird is from another group.
+    const slot = s.hummingbirdTray.findIndex((st) => st.length > 0 && getHummingbird(st[st.length - 1]).Group !== myGroup);
+    expect(slot).toBeGreaterThanOrEqual(0);
     const covered = s.hummingbirdTray[slot][s.hummingbirdTray[slot].length - 1];
+    const coveredGroup = getHummingbird(covered).Group;
     const g = new Engine(s, function* (eng) {
       yield* hummingbirdAction(eng, 0, "grassland");
     });
     g.apply({ p: 0, id: g.pending[0].id, a: slot });
     const choice = g.pending[0];
-    expect(choice.kind).toBe("choice");
-    expect(choice.kind === "choice" && choice.options.map((o) => o.value)).toEqual(["returned", "covered"]);
-    const coveredGroup = getHummingbird(covered).Group;
+    expect(choice.kind).toBe("group");
+    expect(choice.kind === "group" && [...choice.options].sort()).toEqual([myGroup, coveredGroup].sort());
     const before = pl.hummingbirdTrack[coveredGroup];
-    g.apply({ p: 0, id: choice.id, a: "covered" });
+    g.apply({ p: 0, id: choice.id, a: coveredGroup });
     expect(pl.hummingbirdTrack[coveredGroup]).toBe(before + 1);
-    void mine;
+  });
+
+  it("a space runs reset, then its action, then the exchange; the cube waits on the hummingbird space", () => {
+    const s = playing();
+    const pl = s.players[0];
+    const plain = allBirdIds
+      .filter((id) => getBird(id).Wetland && getBird(id).Color !== "brown" && !isSideways(getBird(id)))
+      .slice(0, 3);
+    pl.habitats.wetland.birds = plain.map((id) => ({ ...toPlayedBirdState(id), eggsLaid: id === plain[0] ? 1 : 0 }));
+    pl.food = { invertebrate: 0, seed: 1, fish: 0, fruit: 0, rodent: 0, nectar: 1 };
+    const g = new Engine(s, function* (eng) {
+      yield* habitatAction(eng, 0, "wetland");
+    });
+    const order: string[] = [];
+    for (let guard = 0; guard < 20 && g.pending.length; guard++) {
+      const q = g.pending[0];
+      if (q.kind === "choice" && q.options.some((o) => o.value === "reset")) {
+        order.push("reset");
+        g.apply({ p: 0, id: q.id, a: "skip" });
+      } else if (q.kind === "draw") {
+        order.push("draw");
+        g.apply({ p: 0, id: q.id, a: "deck" });
+      } else if (q.kind === "choice" && q.options.some((o) => o.value === "nectar")) {
+        order.push("exchange");
+        g.apply({ p: 0, id: q.id, a: "nectar" });
+      } else break;
+    }
+    expect(order).toEqual(["reset", "draw", "draw", "exchange", "draw"]);
+    expect(pl.food.nectar).toBe(0);
+    // Now on the hummingbird action: the cube sits on the hummingbird space, not yet at the bottom.
+    expect(pl.habitats.wetland.activeCube).toBe(0);
+    expect(pl.habitats.wetland.actionCubes).toBe(0);
   });
 });
