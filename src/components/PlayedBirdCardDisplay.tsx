@@ -119,7 +119,7 @@ export function PlayedBirdCardDisplay({
                 key={i}
                 src={iconUrl("egg")}
                 alt="egg"
-                className="drop-shadow-lg cursor-pointer hover:brightness-125 transition-all"
+                className={`drop-shadow-lg ${onRemoveEgg ? "cursor-pointer hover:brightness-125" : ""} transition-all`}
                 style={{
                   width: `calc(50% - ${cardHeight * 0.02}px)`,
                   maxWidth: cardHeight * 0.12,
@@ -164,7 +164,8 @@ export function PlayedBirdCardDisplay({
           </div>
         )}
 
-        {/* Bird action menu */}
+        {/* Bird action menu (only when manual actions are provided) */}
+        {(onMigrate || onReturnToHand || onDiscardPlayed) && (
         <div ref={menuRef} className="absolute" style={{ bottom: "2%", right: "3%" }}>
           <button
             className="flex items-center justify-center rounded-full hover:bg-white/20 transition-colors cursor-pointer"
@@ -243,6 +244,7 @@ export function PlayedBirdCardDisplay({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {totalCachedFood(bird.cachedFood) > 0 && (

@@ -136,6 +136,10 @@ export type PlayedBirdState = {
   eggsLaid: number;
   tuckedCardIds: number[];
   cachedFood: FoodSupply;
+  /** Columns covered (2 for sideways birds). */
+  span?: number;
+  /** A round goal tile cached here (scores 1 like cached food). */
+  goalTiles?: number;
 };
 
 export function toPlayedBirdState(birdId: number): PlayedBirdState {
@@ -227,6 +231,8 @@ export type Habitat = {
   type: HabitatType;
   birds: PlayedBirdState[];
   hummingbird: number | null;
+  /** Column holding an egg placed by a power (counts toward the next bird's egg cost there). */
+  slotEgg?: number | null;
   spentNectar: number;
   actionCubes: number;
   activeCube: number | null;
@@ -251,6 +257,14 @@ export type Player = {
   hummingbirdTrack: Record<HummingbirdGroup, number>;
   hummingbirdTrackPattern: number[];
   roundEndTokens: RoundEndToken[];
+  /** Pink birds (ids) already used since this player's last turn. */
+  pinkUsed: number[];
+  /** Action types used this round (for "if you used all 4 actions" powers). */
+  actionsThisRound: string[];
+  /** Cards to discard from hand at the end of this player's turn (from powers). */
+  endOfTurnDiscard: number;
+  /** Bonus cards copied from neighbours (scored as if they were this player's). */
+  copiedBonus?: number[];
 };
 
 export function createPlayer(name: string, cubeColor: string): Player {
@@ -265,6 +279,9 @@ export function createPlayer(name: string, cubeColor: string): Player {
     hummingbirdTrack: { bee: 0, brilliant: 0, emerald: 0, mango: 0, topaz: 0 },
     hummingbirdTrackPattern: generateTrackPattern(),
     roundEndTokens: [],
+    pinkUsed: [],
+    actionsThisRound: [],
+    endOfTurnDiscard: 0,
     habitats: {
       forest: {
         type: "forest",

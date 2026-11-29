@@ -1,8 +1,12 @@
+import { Fragment } from "react";
 import boardBg from "../../assets/board-background.jpg";
 import birdBack from "../../assets/cards/backgrounds/bird-background.jpg";
-import { getBird, getHummingbird, resolvePlayedBird } from "../cardLookup";
+import { getHummingbird, resolvePlayedBird } from "../cardLookup";
 import { foodUrl, habitatUrl, hummingbirdUrl, iconUrl, powerBgUrl } from "../icons";
-import { HabitatTypes, type FoodType, type HabitatType, type PlayedBirdCard, type Player } from "../types";
+import type { ActionChoice, BirdRef } from "../engine/types";
+import { birdIndexAtColumn, columnOf, slotsUsed } from "../engine/rules";
+import { HabitatTypes, type HabitatType, type PlayedBirdCard, type Player } from "../types";
+import { anchor } from "../ui/anchors";
 import { ActionCube } from "./ActionCube";
 import { HummingbirdCardDisplay } from "./HummingbirdCardDisplay";
 
@@ -43,32 +47,18 @@ const HABITAT_ICON: Record<HabitatType, { src: string; alt: string; extra?: stri
 const BirdSlot: React.FC<{
   habitat: HabitatType;
   column: number;
+  anchorId: string;
   bird?: PlayedBirdCard;
   highlighted?: boolean;
   onSlotClick?: () => void;
-  onRemoveEgg?: () => void;
-  onViewTucked?: () => void;
-  onMigrate?: () => void;
-  onReturnToHand?: () => void;
-  onDiscardPlayed?: () => void;
-  onUncacheFood?: (food: FoodType) => void;
   actionCube?: { color: string };
-  onCubeClick?: (e: React.MouseEvent) => void;
-}> = ({
-  habitat,
-  column,
-  bird,
-  highlighted,
-  onSlotClick,
-  onRemoveEgg,
-  onViewTucked,
-  onMigrate,
-  onReturnToHand,
-  onDiscardPlayed,
-  onUncacheFood,
-  actionCube,
-  onCubeClick,
-}) => {
+  /** Columns covered (2 for sideways birds). */
+  span?: number;
+  /** An egg placed on this empty slot by a power. */
+  slotEgg?: boolean;
+  /** Number of goal tiles cached on this bird. */
+  goalTiles?: number;
+}> = ({ habitat, column, anchorId, bird, highlighted, onSlotClick, actionCube, span = 1, slotEgg, goalTiles }) => {
   const iconCount = COLUMN_ICON_COUNTS[column];
   const icon = HABITAT_ICON[habitat];
   const showReset = (habitat === "forest" || habitat === "wetland") && (column === 1 || column === 3);
@@ -77,12 +67,8 @@ const BirdSlot: React.FC<{
 
   const cubeOverlay = actionCube && (
     <div
-      className="absolute top-1 right-1 cursor-pointer"
+      className="absolute top-1 right-1 pointer-events-none"
       style={{ zIndex: 50 }}
-      onClick={(e) => {
-        e.stopPropagation();
-        onCubeClick?.(e);
-      }}
     >
       <ActionCube color={actionCube.color} size={48} />
     </div>
@@ -90,19 +76,22 @@ const BirdSlot: React.FC<{
 
   if (bird) {
     return (
-      <div className="relative">
-        <PlayedBirdCardDisplay
-          bird={bird}
-          cardHeight={225.5}
-          highlighted={highlighted}
-          onSlotClick={onSlotClick}
-          onRemoveEgg={onRemoveEgg}
-          onViewTucked={onViewTucked}
-          onMigrate={onMigrate}
-          onReturnToHand={onReturnToHand}
-          onDiscardPlayed={onDiscardPlayed}
-          onUncacheFood={onUncacheFood}
-        />
+      <div
+        className={`relative rounded-lg ${span > 1 ? "flex items-center justify-center bg-black/15 border-2 border-dashed border-white/30" : ""}`}
+        style={span > 1 ? { gridColumn: `span ${span}` } : undefined}
+        {...anchor(anchorId)}
+      >
+        <PlayedBirdCardDisplay bird={bird} cardHeight={225.5} highlighted={highlighted} onSlotClick={onSlotClick} />
+        {span > 1 && (
+          <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-white/80 text-xs bg-black/50 rounded px-2" style={{ fontFamily: "CardenioModernBold, sans-serif" }}>
+            ↔ covers {span} spaces
+          </div>
+        )}
+        {!!goalTiles && (
+          <div className="absolute top-1 left-1 text-[10px] bg-yellow-300 text-emerald-950 rounded px-1 font-bold" title="Cached round-goal tile (worth 1 point)">
+            Goal tile ×{goalTiles}
+          </div>
+        )}
         {cubeOverlay}
       </div>
     );
@@ -110,6 +99,7 @@ const BirdSlot: React.FC<{
 
   return (
     <div
+      {...anchor(anchorId)}
       className={`relative rounded-lg border-2 bg-black/10 ${
         highlighted ? "border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] cursor-pointer" : "border-white/40"
       }`}
@@ -167,6 +157,15 @@ const BirdSlot: React.FC<{
         </div>
       </div>
       {cubeOverlay}
+      {slotEgg && (
+        <img
+          src={iconUrl("egg")}
+          alt="egg on this slot"
+          title="An egg on this slot pays 1 egg of the next bird's egg cost here"
+          className="absolute top-2 left-2 h-8 drop-shadow-lg"
+          style={{ zIndex: 40 }}
+        />
+      )}
       {showTrade && (
         <>
           <div className="absolute inset-x-4" style={{ top: "70%" }}>
@@ -242,77 +241,39 @@ const BirdSlot: React.FC<{
 
 interface GameBoardProps {
   player: Player;
-  readOnly?: boolean;
-  placingBird?: number | null;
-  onPlaceBird?: (habitat: HabitatType) => void;
-  tuckingBird?: number | null;
-  onTuckBird?: (habitat: HabitatType, birdIndex: number) => void;
-  layingEggs?: boolean;
-  onLayEgg?: (habitat: HabitatType, birdIndex: number) => void;
-  onRemoveEgg?: (habitat: HabitatType, birdIndex: number) => void;
-  cachingFood?: FoodType | null;
-  onCacheFood?: (habitat: HabitatType, birdIndex: number) => void;
-  onUncacheFood?: (habitat: HabitatType, birdIndex: number, food: FoodType) => void;
-  onViewTucked?: (habitat: HabitatType, birdIndex: number) => void;
-  onMigrate?: (habitat: HabitatType, birdIndex: number) => void;
-  onReturnToHand?: (habitat: HabitatType, birdIndex: number) => void;
-  onDiscardPlayed?: (habitat: HabitatType, birdIndex: number) => void;
-  migratingBird?: { habitat: HabitatType; birdIndex: number } | null;
-  onCompleteMigrate?: (targetHabitat: HabitatType) => void;
-  placingHummingbird?: number | null;
-  onPlaceHummingbird?: (habitat: HabitatType) => void;
-  onReturnHummingbird?: (habitat: HabitatType) => void;
-  returningHummingbird?: HabitatType | null;
-  onNectarChange?: (habitat: HabitatType, delta: number) => void;
-  placingCube?: boolean;
-  onPlaceCube?: (habitat: HabitatType | "playABird") => void;
-  onCubeClick?: (habitat: HabitatType, e: React.MouseEvent) => void;
-  onReturnUsedCube?: (habitat: HabitatType | "playABird") => void;
+  playerIndex: number;
+  /** Legal actions to highlight (choose-an-action prompt). */
+  actionTargets?: ActionChoice[];
+  onAction?: (a: ActionChoice) => void;
+  /** Habitats whose first empty slot is a legal place for the bird being played. */
+  habitatTargets?: HabitatType[];
+  onHabitat?: (h: HabitatType) => void;
+  /** Birds on the board that can be clicked. */
+  birdTargets?: BirdRef[];
+  onBird?: (ref: BirdRef) => void;
+  /** Hummingbird spaces that can be clicked. */
+  hbTargets?: HabitatType[];
+  onHbHabitat?: (h: HabitatType) => void;
 }
 
 export const GameBoard: React.FC<GameBoardProps> = ({
   player,
-  readOnly: _readOnly,
-  placingBird,
-  onPlaceBird,
-  tuckingBird,
-  onTuckBird,
-  layingEggs,
-  onLayEgg,
-  onRemoveEgg,
-  cachingFood,
-  onCacheFood,
-  onUncacheFood,
-  onViewTucked,
-  onMigrate,
-  onReturnToHand,
-  onDiscardPlayed,
-  migratingBird,
-  onCompleteMigrate,
-  placingHummingbird,
-  onPlaceHummingbird,
-  onReturnHummingbird,
-  returningHummingbird,
-  onNectarChange,
-  placingCube,
-  onPlaceCube,
-  onCubeClick,
-  onReturnUsedCube,
+  playerIndex,
+  actionTargets,
+  onAction,
+  habitatTargets,
+  onHabitat,
+  birdTargets,
+  onBird,
+  hbTargets,
+  onHbHabitat,
 }) => {
-  // Compute which habitats have a valid empty slot for the bird being placed
-  const resolvedPlacingBird = placingBird != null ? getBird(placingBird) : null;
-  const highlightedHabitats = new Set<HabitatType>();
-  if (resolvedPlacingBird) {
-    for (const h of HabitatTypes) {
-      const key = (h.charAt(0).toUpperCase() + h.slice(1)) as "Forest" | "Grassland" | "Wetland";
-      if (resolvedPlacingBird[key] && player.habitats[h].birds.length < 5) {
-        highlightedHabitats.add(h);
-      }
-    }
-  }
-
+  const p = playerIndex;
+  const isBirdTarget = (habitat: HabitatType, index: number) =>
+    !!birdTargets?.some((r) => r.habitat === habitat && r.index === index);
   return (
     <div
+      {...anchor(`board:${p}`)}
       className="relative rounded-xl overflow-hidden shadow-lg"
       style={{
         height: "720px",
@@ -332,7 +293,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       >
         {/* Egg cost header row */}
         {/* Play a Bird - first header cell */}
-        <div className="flex items-center gap-2 px-1 pt-1">
+        <div className="flex items-center gap-2 px-1 pt-1" {...anchor(`pab:${p}`)}>
           <img src={habitatUrl("play_a_bird")} alt="play a bird" className="h-5 drop-shadow" />
           <span
             className="text-white drop-shadow whitespace-nowrap"
@@ -343,23 +304,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           {player.playABirdCubes > 0 && (
             <div className="flex items-center gap-1">
               {Array.from({ length: player.playABirdCubes }, (_, i) => (
-                <button
-                  key={i}
-                  className="cursor-pointer hover:brightness-125 transition-all"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onReturnUsedCube?.("playABird");
-                  }}
-                >
-                  <ActionCube color={player.cubeColor} size={20} />
-                </button>
+                <ActionCube key={i} color={player.cubeColor} size={20} />
               ))}
             </div>
           )}
         </div>
         {EGG_COSTS.slice(1).map((count, col) =>
           count > 0 ? (
-            <div className="w-full flex justify-center">
+            <div key={`eggcost-${col}`} className="w-full flex justify-center">
               <div
                 key={`egg-${col + 1}`}
                 className="flex justify-center gap-0.5 -mt-0.5 pt-2 bg-black/10 rounded-b w-[50px]"
@@ -370,12 +322,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               </div>
             </div>
           ) : (
-            <div />
+            <div key={`eggcost-${col}`} />
           ),
         )}
         <div /> {/* empty cell in header for row-end column */}
         {Array.from({ length: 3 }, (_, row) => (
-          <>
+          <Fragment key={`row-${row}`}>
             {/* Info + Hummingbird wrapper */}
             <div key={`infohb-${row}`} className="relative flex items-stretch">
               {/* Separator line */}
@@ -404,12 +356,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   {HABITAT_TITLES[HabitatTypes[row]]}
                 </span>
                 <div
-                  className="relative grid grid-cols-[2rem_1fr] items-center gap-1 rounded-md border-2 border-white/30 px-1.5 py-1 cursor-pointer transition-colors hover:bg-white/40 bg-white/15"
+                  {...anchor(`nectar:${p}:${HabitatTypes[row]}`)}
+                  className="relative grid grid-cols-[2rem_1fr] items-center gap-1 rounded-md border-2 border-white/30 px-1.5 py-1 bg-white/15"
                   style={{ width: "5.5rem", height: "2.75rem" }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onNectarChange?.(HabitatTypes[row], e.shiftKey ? -1 : 1);
-                  }}
                 >
                   <div className="relative w-8 h-8 flex-shrink-0">
                     {player.habitats[HabitatTypes[row]].spentNectar > 0 ? (
@@ -475,16 +424,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 {player.habitats[HabitatTypes[row]].actionCubes > 0 && (
                   <div className="flex items-center gap-1 self-start pl-1" style={{ position: "relative", zIndex: 5 }}>
                     {Array.from({ length: player.habitats[HabitatTypes[row]].actionCubes }, (_, i) => (
-                      <button
-                        key={i}
-                        className="cursor-pointer hover:brightness-125 transition-all"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onReturnUsedCube?.(HabitatTypes[row]);
-                        }}
-                      >
-                        <ActionCube color={player.cubeColor} size={24} />
-                      </button>
+                      <ActionCube key={i} color={player.cubeColor} size={24} />
                     ))}
                   </div>
                 )}
@@ -497,52 +437,33 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 {(() => {
                   const h = HabitatTypes[row];
                   const hbId = player.habitats[h].hummingbird;
-                  const isOpen = hbId == null && !!placingHummingbird;
-
+                  const isTarget = !!hbTargets?.includes(h);
+                  const click = isTarget
+                    ? (e: React.MouseEvent) => {
+                        e.stopPropagation();
+                        onHbHabitat?.(h);
+                      }
+                    : undefined;
                   if (hbId != null) {
                     const hbCard = getHummingbird(hbId);
                     const slotHeight = 720 * 0.315 * HUMMINGBIRD_SCALE;
-                    const isReturning = returningHummingbird === h;
                     return (
                       <div
+                        {...anchor(`hb:${p}:${h}`)}
                         className={`relative rounded-lg transition-shadow ${
-                          isReturning
-                            ? ""
-                            : onReturnHummingbird
-                              ? "cursor-pointer hover:ring-2 hover:ring-yellow-400 hover:shadow-[0_0_12px_rgba(250,204,21,0.6)]"
-                              : ""
+                          isTarget ? "cursor-pointer ring-2 ring-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)]" : ""
                         }`}
-                        onClick={
-                          onReturnHummingbird
-                            ? (e) => {
-                                e.stopPropagation();
-                                onReturnHummingbird(h);
-                              }
-                            : undefined
-                        }
+                        onClick={click}
                       >
                         <HummingbirdCardDisplay card={hbCard} cardHeight={slotHeight} />
-                        {isReturning && (
-                          <div
-                            className="absolute inset-0 flex flex-col items-center justify-center rounded-lg ring-2 ring-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)]"
-                            style={{ background: "rgba(0,0,0,0.4)", zIndex: 10 }}
-                          >
-                            <span
-                              className="text-white font-bold text-xs"
-                              style={{ fontFamily: "CardenioModernBold, sans-serif" }}
-                            >
-                              Returning…
-                            </span>
-                          </div>
-                        )}
                       </div>
                     );
                   }
-
                   return (
                     <div
+                      {...anchor(`hb:${p}:${h}`)}
                       className={`rounded-lg border-2 z-10 ${
-                        isOpen
+                        isTarget
                           ? "border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] cursor-pointer bg-black/20"
                           : "border-white/40 bg-black/10"
                       }`}
@@ -550,14 +471,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                         aspectRatio: `${CARD_RATIO}`,
                         height: `${HUMMINGBIRD_SCALE * 100}%`,
                       }}
-                      onClick={
-                        isOpen
-                          ? (e) => {
-                              e.stopPropagation();
-                              onPlaceHummingbird?.(h);
-                            }
-                          : undefined
-                      }
+                      onClick={click}
                     />
                   );
                 })()}
@@ -583,73 +497,51 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             {Array.from({ length: 5 }, (_, col) => {
               const h = HabitatTypes[row];
               const habitatBirds = player.habitats[h].birds;
-              const birdState = habitatBirds[col];
+              const birdIdx = birdIndexAtColumn(player, h, col);
+              const birdState = birdIdx >= 0 ? habitatBirds[birdIdx] : undefined;
+              const startCol = birdIdx >= 0 ? columnOf(player, { habitat: h, index: birdIdx }) : col;
+              // The second column of a sideways bird is drawn by the bird's own (spanning) cell.
+              if (birdState && startCol !== col) return null;
               const bird: PlayedBirdCard | undefined = birdState ? resolvePlayedBird(birdState) : undefined;
-              const isFirstEmpty = !birdState && col === habitatBirds.length;
-              const highlightForPlace = !!placingBird && isFirstEmpty && highlightedHabitats.has(h);
-              const highlightForTuck = !!tuckingBird && !!birdState;
-              const highlightForEgg = !!layingEggs && !!birdState;
-              const highlightForCache = !!cachingFood && !!birdState;
-              const highlightForMigrate =
-                !!migratingBird &&
-                migratingBird.habitat !== h &&
-                isFirstEmpty &&
-                habitatBirds.length < 5 &&
-                (() => {
-                  const mbState = player.habitats[migratingBird.habitat].birds[migratingBird.birdIndex];
-                  if (!mbState) return false;
-                  const mbBird = getBird(mbState.id);
-                  const key = (h.charAt(0).toUpperCase() + h.slice(1)) as "Forest" | "Grassland" | "Wetland";
-                  return mbBird[key];
-                })();
-              const highlighted =
-                highlightForPlace || highlightForTuck || highlightForEgg || highlightForCache || highlightForMigrate;
-              // Show action cube on the slot indicated by activeCube (1-5 for bird slots)
+              const used = slotsUsed(player, h);
+              const isFirstEmpty = !birdState && col === used;
+              const highlightForPlace = isFirstEmpty && !!habitatTargets?.includes(h);
+              const highlightForBird = !!birdState && isBirdTarget(h, birdIdx);
+              const span = birdState?.span ?? 1;
               const activeCubeSlot = player.habitats[h].activeCube;
-              const showCube = activeCubeSlot != null && activeCubeSlot === col + 1;
+              const showCube = activeCubeSlot != null && activeCubeSlot - 1 >= col && activeCubeSlot - 1 < col + span;
+              const anchorId = birdState
+                ? `slot:${p}:${h}:${birdIdx}`
+                : isFirstEmpty
+                  ? `slot:${p}:${h}:${habitatBirds.length}`
+                  : `col:${p}:${h}:${col}`;
               return (
                 <BirdSlot
                   key={`bird-${row}-${col}`}
                   habitat={h}
                   column={col}
+                  anchorId={anchorId}
                   bird={bird}
-                  highlighted={highlighted}
+                  span={span}
+                  goalTiles={birdState?.goalTiles}
+                  slotEgg={!birdState && player.habitats[h].slotEgg === col}
+                  highlighted={highlightForPlace || highlightForBird}
                   actionCube={showCube ? { color: player.cubeColor } : undefined}
-                  onCubeClick={showCube ? (e) => onCubeClick?.(h, e) : undefined}
-                  onRemoveEgg={bird && bird.eggsLaid > 0 ? () => onRemoveEgg?.(h, col) : undefined}
-                  onViewTucked={bird && bird.tuckedCards.length > 0 ? () => onViewTucked?.(h, col) : undefined}
-                  onMigrate={bird ? () => onMigrate?.(h, col) : undefined}
-                  onReturnToHand={bird ? () => onReturnToHand?.(h, col) : undefined}
-                  onDiscardPlayed={bird ? () => onDiscardPlayed?.(h, col) : undefined}
-                  onUncacheFood={bird ? (food: FoodType) => onUncacheFood?.(h, col, food) : undefined}
                   onSlotClick={
                     highlightForPlace
-                      ? () => {
-                          onPlaceBird?.(h);
-                        }
-                      : highlightForMigrate
-                        ? () => {
-                            onCompleteMigrate?.(h);
-                          }
-                        : highlightForTuck
-                          ? () => {
-                              onTuckBird?.(h, col);
-                            }
-                          : highlightForEgg
-                            ? () => {
-                                onLayEgg?.(h, col);
-                              }
-                            : highlightForCache
-                              ? () => {
-                                  onCacheFood?.(h, col);
-                                }
-                              : undefined
+                      ? () => onHabitat?.(h)
+                      : highlightForBird
+                        ? () => onBird?.({ habitat: h, index: birdIdx })
+                        : undefined
                   }
                 />
               );
             })}
             {/* Row-end icons */}
-            <div className="relative flex flex-col items-center justify-center gap-1">
+            <div
+              className="relative flex flex-col items-center justify-center gap-1"
+              {...anchor(`slot:${p}:${HabitatTypes[row]}:5`)}
+            >
               {Array.from({ length: 4 }, (_, i) => {
                 const icon = ROW_END_ICONS[row];
                 if (icon.type === "die") {
@@ -673,14 +565,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 const habitatData = player.habitats[h];
                 if (habitatData.activeCube === 6) {
                   return (
-                    <div
-                      className="absolute top-2 left-1/2 -translate-x-1/2 cursor-pointer"
-                      style={{ zIndex: 50 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCubeClick?.(h, e);
-                      }}
-                    >
+                    <div className="absolute top-2 left-1/2 -translate-x-1/2" style={{ zIndex: 50 }}>
                       <ActionCube color={player.cubeColor} size={28} />
                     </div>
                   );
@@ -688,43 +573,34 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 return null;
               })()}
             </div>
-          </>
+          </Fragment>
         ))}
-        {/* Action cube placement overlays — highlight entire habitat row */}
-        {placingCube && (
+        {/* Choose-an-action overlays: highlight each legal row */}
+        {actionTargets && actionTargets.length > 0 && (
           <>
-            {/* Play a Bird header overlay */}
-            <div
-              className="absolute rounded-lg border-2 border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] bg-yellow-400/10 cursor-pointer transition-colors hover:bg-yellow-400/20"
-              style={{
-                top: 0,
-                left: 0,
-                right: 0,
-                height: "4%",
-                zIndex: 20,
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onPlaceCube?.("playABird");
-              }}
-            />
-            {HabitatTypes.map((h, row) => (
+            {actionTargets.includes("playBird") && (
               <div
-                key={`cube-overlay-${h}`}
-                className="absolute rounded-lg border-2 border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] bg-yellow-400/10 cursor-pointer transition-colors hover:bg-yellow-400/20"
-                style={{
-                  top: `calc(4% + ${row} * 31.5%)`,
-                  left: 0,
-                  right: 0,
-                  height: "31.5%",
-                  zIndex: 20,
-                }}
+                className="absolute rounded-lg border-2 border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] bg-yellow-400/10 cursor-pointer transition-colors hover:bg-yellow-400/25"
+                style={{ top: 0, left: 0, right: 0, height: "4%", zIndex: 20 }}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onPlaceCube?.(h);
+                  onAction?.("playBird");
                 }}
               />
-            ))}
+            )}
+            {HabitatTypes.map((h, row) =>
+              actionTargets.includes(h) ? (
+                <div
+                  key={`cube-overlay-${h}`}
+                  className="absolute rounded-lg border-2 border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.6)] bg-yellow-400/10 cursor-pointer transition-colors hover:bg-yellow-400/25"
+                  style={{ top: `calc(4% + ${row} * 31.5%)`, left: 0, right: 0, height: "31.5%", zIndex: 20 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAction?.(h);
+                  }}
+                />
+              ) : null,
+            )}
           </>
         )}
       </div>

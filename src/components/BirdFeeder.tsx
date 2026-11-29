@@ -1,48 +1,39 @@
 import { ArrowPathIcon } from "@heroicons/react/24/solid";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import feederBg from "../../assets/birdfeeder-background.png";
-import { useMutation, useStorage } from "../liveblocks.config";
-import { createFeederDice, rollDie, type Die, type DieFace } from "../types";
+import type { FeederPick } from "../engine/types";
+import { DIE_FACE_FOODS } from "../engine/rules";
+import type { Die, FoodType } from "../types";
+import { anchor } from "../ui/anchors";
 import { DieDisplay } from "./DieDisplay";
 
-const DEFAULT_FEEDER_SIZE = 220;
 const DIE_SIZE = 36;
-const TAKEN_DIE_SIZE = 36;
 const DICE_COUNT = 5;
 
+/** Cosmetic only: where dice sit inside the feeder. */
 function scatteredPositions(count: number, width: number, height: number, dieSize: number): { x: number; y: number }[] {
   const pad = 8;
   const minDist = dieSize + 6;
   const maxX = width - dieSize - pad * 2;
   const maxY = height - dieSize - pad * 2;
-
-  for (let fullRetry = 0; fullRetry < 50; fullRetry++) {
+  for (let retry = 0; retry < 50; retry++) {
     const positions: { x: number; y: number }[] = [];
     let failed = false;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count && !failed; i++) {
       let placed = false;
       for (let attempt = 0; attempt < 500; attempt++) {
         const x = pad + Math.random() * maxX;
         const y = pad + Math.random() * maxY;
-        const tooClose = positions.some((p) => {
-          const dx = p.x - x;
-          const dy = p.y - y;
-          return Math.sqrt(dx * dx + dy * dy) < minDist;
-        });
-        if (!tooClose) {
+        if (!positions.some((p) => Math.hypot(p.x - x, p.y - y) < minDist)) {
           positions.push({ x, y });
           placed = true;
           break;
         }
       }
-      if (!placed) {
-        failed = true;
-        break;
-      }
+      if (!placed) failed = true;
     }
     if (!failed) return positions;
   }
-  // Fallback: grid layout
   const cols = Math.ceil(Math.sqrt(count));
   return Array.from({ length: count }, (_, i) => ({
     x: pad + (i % cols) * (maxX / cols),
@@ -50,246 +41,150 @@ function scatteredPositions(count: number, width: number, height: number, dieSiz
   }));
 }
 
-function initPositions(w: number, h: number): Map<number, { x: number; y: number }> {
-  const pos = scatteredPositions(DICE_COUNT, w, h, DIE_SIZE);
-  const map = new Map<number, { x: number; y: number }>();
-  for (let i = 0; i < DICE_COUNT; i++) map.set(i, pos[i]);
-  return map;
+interface BirdFeederProps {
+  dice: Die[];
+  takenDice: Die[];
+  /** Increments on every full reroll (drives the roll animation). */
+  rolls: number;
+  size?: number;
+  /** Legal picks when it's your turn to take food. */
+  picks?: FeederPick[];
+  onPick?: (pick: FeederPick) => void;
+  canReroll?: boolean;
+  onReroll?: () => void;
 }
 
-export function BirdFeeder({
-  size = DEFAULT_FEEDER_SIZE,
-  height,
-  disabled,
-}: { size?: number; height?: number; disabled?: boolean } = {}) {
-  const feederHeight = height ?? Math.round(size);
-  const feederDice = useStorage((root) => root.feederDice)!;
-  const takenDice = useStorage((root) => root.takenDice)!;
-  // Stable positions keyed by die id — generated once per reroll
-  const positionsRef = useRef(initPositions(size, feederHeight));
-  const prevDiceCountRef = useRef(feederDice.length);
+export function BirdFeeder({ dice, takenDice, rolls, size = 186, picks, onPick, canReroll, onReroll }: BirdFeederProps) {
+  const height = size;
+  const [positions, setPositions] = useState(() => {
+    const pos = scatteredPositions(DICE_COUNT, size, height, DIE_SIZE);
+    return new Map(Array.from({ length: DICE_COUNT }, (_, i) => [i, pos[i]]));
+  });
+  const [rolling, setRolling] = useState(false);
+  const [landed, setLanded] = useState(true);
+  const [tick, setTick] = useState(0);
+  const origin = useRef({ x: 0, y: 0 });
+  const lastRolls = useRef(rolls);
 
-  // Regenerate positions when a full reroll occurs (dice count jumps back to DICE_COUNT)
+  // Play the roll animation whenever the feeder is rerolled.
   useEffect(() => {
-    const prev = prevDiceCountRef.current;
-    prevDiceCountRef.current = feederDice.length;
-    if (feederDice.length === DICE_COUNT && prev < DICE_COUNT) {
-      const pos = scatteredPositions(DICE_COUNT, size, feederHeight, DIE_SIZE);
-      const map = new Map<number, { x: number; y: number }>();
-      for (let i = 0; i < DICE_COUNT; i++) map.set(feederDice[i].id, pos[i]);
-      positionsRef.current = map;
-    }
-  }, [feederDice, size, feederHeight]);
-
-  const reroll = useMutation(
-    ({ storage }) => {
-      const newDice = createFeederDice();
-      storage.set("feederDice", newDice);
-      storage.set("takenDice", []);
-      // Update local positions
-      const pos = scatteredPositions(DICE_COUNT, size, feederHeight, DIE_SIZE);
-      const map = new Map<number, { x: number; y: number }>();
-      for (let i = 0; i < DICE_COUNT; i++) map.set(newDice[i].id, pos[i]);
-      positionsRef.current = map;
-    },
-    [size, feederHeight],
-  );
-
-  const takeDie = useMutation(({ storage }, dieId: number) => {
-    const dice = storage.get("feederDice") as Die[];
-    const die = dice.find((d: Die) => d.id === dieId);
-    if (!die) return;
-    const remaining = dice.filter((d: Die) => d.id !== dieId);
-    storage.set("feederDice", remaining);
-    const taken = storage.get("takenDice") as Die[];
-    if (!taken.some((d: Die) => d.id === die.id)) {
-      storage.set("takenDice", [...taken, die]);
-    }
-  }, []);
-
-  const rerollTakenDie = useMutation(({ storage }, dieId: number) => {
-    const taken = storage.get("takenDice") as Die[];
-    const die = taken.find((d: Die) => d.id === dieId);
-    if (!die) return;
-    const rerolled = rollDie(die);
-    storage.set(
-      "takenDice",
-      taken.map((d: Die) => (d.id === dieId ? rerolled : d)),
-    );
-  }, []);
-
-  // Taken-die rolling animation state
-  const [rollingDieId, setRollingDieId] = useState<number | null>(null);
-  const [rollingFace, setRollingFace] = useState<DieFace | null>(null);
-  const rollingRef = useRef(false);
-
-  // Feeder reroll animation state
-  const [feederRolling, setFeederRolling] = useState(false);
-  const [feederLanded, setFeederLanded] = useState(false);
-  const rollOriginRef = useRef({ x: 0, y: 0 });
-  const [faceTick, setFaceTick] = useState(0);
-  const feederRollingRef = useRef(false);
-
-  const animateFeederReroll = useCallback(() => {
-    if (feederRollingRef.current || disabled) return;
-    feederRollingRef.current = true;
-
+    if (rolls === lastRolls.current) return;
+    lastRolls.current = rolls;
     const corners = [
       { x: -DIE_SIZE, y: -DIE_SIZE },
       { x: size + DIE_SIZE, y: -DIE_SIZE },
-      { x: -DIE_SIZE, y: feederHeight + DIE_SIZE },
-      { x: size + DIE_SIZE, y: feederHeight + DIE_SIZE },
+      { x: -DIE_SIZE, y: height + DIE_SIZE },
+      { x: size + DIE_SIZE, y: height + DIE_SIZE },
     ];
-    rollOriginRef.current = corners[Math.floor(Math.random() * corners.length)];
+    origin.current = corners[Math.floor(Math.random() * corners.length)];
+    const pos = scatteredPositions(DICE_COUNT, size, height, DIE_SIZE);
+    setPositions(new Map(Array.from({ length: DICE_COUNT }, (_, i) => [i, pos[i]])));
+    setRolling(true);
+    setLanded(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => setLanded(true)));
+    let t = 0;
+    const timer = setInterval(() => setTick(++t), 60);
+    const done = setTimeout(() => {
+      clearInterval(timer);
+      setRolling(false);
+      setTick(0);
+    }, 600);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(done);
+    };
+  }, [rolls, size, height]);
 
-    reroll();
-    setFeederRolling(true);
-    setFeederLanded(false);
+  const picksFor = (dieId: number) => picks?.filter((p) => p.die === dieId) ?? [];
 
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setFeederLanded(true);
-      });
-    });
-
-    let tick = 0;
-    const faceTimer = setInterval(() => {
-      tick++;
-      setFaceTick(tick);
-    }, 60);
-
-    setTimeout(() => {
-      clearInterval(faceTimer);
-      setFeederRolling(false);
-      setFeederLanded(false);
-      setFaceTick(0);
-      feederRollingRef.current = false;
-    }, 700);
-  }, [disabled, reroll, size, feederHeight]);
-
-  const handleTakeDie = useCallback(
-    (dieId: number) => {
-      const remaining = feederDice.filter((d) => d.id !== dieId);
-      takeDie(dieId);
-      if (remaining.length === 0) {
-        // Last die taken — trigger animated reroll
-        requestAnimationFrame(() => animateFeederReroll());
-      }
-    },
-    [feederDice, takeDie, animateFeederReroll],
-  );
-
-  const animateReroll = useCallback(
-    (die: Die) => {
-      if (rollingRef.current) return;
-      rollingRef.current = true;
-      setRollingDieId(die.id);
-
-      const faces = die.possibleFaces;
-      const duration = 450;
-      const interval = 60;
-      let elapsed = 0;
-
-      const timer = setInterval(() => {
-        elapsed += interval;
-        setRollingFace(faces[Math.floor(Math.random() * faces.length)]);
-        if (elapsed >= duration) {
-          clearInterval(timer);
-          rerollTakenDie(die.id);
-          setRollingDieId(null);
-          setRollingFace(null);
-          rollingRef.current = false;
-        }
-      }, interval);
-    },
-    [rerollTakenDie],
-  );
+  const handleDieClick = (die: Die, e: React.MouseEvent) => {
+    const options = picksFor(die.id);
+    if (!onPick || options.length === 0) return;
+    e.stopPropagation();
+    if (options.length === 1) return onPick(options[0]);
+    // Dual face: top-left half picks the first food, bottom-right the second.
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const foods = DIE_FACE_FOODS[die.currentFace];
+    const food: FoodType = x + y < rect.width ? foods[0] : foods[1];
+    onPick(options.find((o) => o.food === food) ?? options[0]);
+  };
 
   return (
     <div className="flex flex-col items-center gap-2">
-      {/* Taken dice */}
       <div className="flex flex-wrap gap-2 justify-center items-center" style={{ maxWidth: size, height: 44 }}>
-        {takenDice.map((die, i) => {
-          const isRolling = rollingDieId === die.id;
-          const displayFace = isRolling && rollingFace ? rollingFace : die.currentFace;
+        {takenDice.map((die) => {
+          const clickable = !!onPick && picksFor(die.id).length > 0;
           return (
             <div
-              key={`taken-${i}`}
-              className={`relative group ${disabled || isRolling ? "cursor-default" : "cursor-pointer"}`}
-              onClick={disabled || isRolling ? undefined : () => animateReroll(die)}
+              key={`taken-${die.id}`}
+              {...anchor(`die:${die.id}`)}
+              className={clickable ? "rounded-lg ring-2 ring-yellow-400 shadow-[0_0_10px_rgba(250,204,21,0.7)] cursor-pointer" : "opacity-60"}
+              onClick={clickable ? (e) => handleDieClick(die, e) : undefined}
+              title={clickable ? "Choose this die" : "Outside the birdfeeder"}
             >
-              <DieDisplay face={displayFace} size={TAKEN_DIE_SIZE} isRolling={isRolling} isNectar={die.isNectar} />
-              {!isRolling && (
-                <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <ArrowPathIcon className="h-5 w-5 text-white drop-shadow" />
-                </div>
-              )}
+              <DieDisplay face={die.currentFace} size={DIE_SIZE} isNectar={die.isNectar} />
             </div>
           );
         })}
       </div>
-
-      {/* Feeder tray */}
       <div
+        {...anchor("feeder")}
         className="relative"
         style={{
           width: size,
-          height: feederHeight,
+          height,
           borderRadius: 16,
           backgroundImage: `url(${feederBg})`,
           backgroundSize: "cover",
           backgroundPosition: "center",
           border: "2px solid rgba(255,255,255,0.12)",
           boxShadow: "inset 0 2px 8px rgba(0,0,0,0.3)",
-          overflow: feederRolling ? "visible" : "hidden",
+          overflow: rolling ? "visible" : "hidden",
         }}
       >
-        {feederDice.map((die, idx) => {
-          const finalPos = positionsRef.current.get(die.id);
-          const isAnimating = feederRolling;
-          const pos = isAnimating && !feederLanded ? rollOriginRef.current : (finalPos ?? { x: 0, y: 0 });
-          const displayFace = isAnimating
-            ? die.possibleFaces[(faceTick + die.id) % die.possibleFaces.length]
-            : die.currentFace;
-          const staggerDelay = idx * 0.06;
+        {dice.map((die, idx) => {
+          const finalPos = positions.get(die.id) ?? { x: 0, y: 0 };
+          const pos = rolling && !landed ? origin.current : finalPos;
+          const face = rolling ? die.possibleFaces[(tick + die.id) % die.possibleFaces.length] : die.currentFace;
+          const clickable = !rolling && picksFor(die.id).length > 0;
           return (
             <div
               key={die.id}
-              className="absolute"
+              {...anchor(`die:${die.id}`)}
+              className={`absolute rounded-lg ${clickable ? "ring-2 ring-yellow-400 shadow-[0_0_10px_rgba(250,204,21,0.7)]" : ""}`}
               style={{
                 left: pos.x,
                 top: pos.y,
-                transition: feederLanded
-                  ? `left 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) ${staggerDelay}s, top 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) ${staggerDelay}s`
-                  : "none",
+                transition:
+                  rolling && landed
+                    ? `left 0.35s cubic-bezier(0.34,1.56,0.64,1) ${idx * 0.06}s, top 0.35s cubic-bezier(0.34,1.56,0.64,1) ${idx * 0.06}s`
+                    : "none",
               }}
+              onClick={clickable ? (e) => handleDieClick(die, e) : undefined}
+              title={clickable && DIE_FACE_FOODS[die.currentFace].length > 1 ? "Click the half you want" : undefined}
             >
-              <DieDisplay
-                face={displayFace}
-                size={DIE_SIZE}
-                isNectar={die.isNectar}
-                onClick={disabled || isAnimating ? undefined : () => handleTakeDie(die.id)}
-              />
+              <DieDisplay face={face} size={DIE_SIZE} isNectar={die.isNectar} onClick={clickable ? () => {} : undefined} />
             </div>
           );
         })}
-        {feederDice.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center text-white/30 text-sm font-semibold">
-            Empty
-          </div>
+        {dice.length === 0 && (
+          <div className="absolute inset-0 flex items-center justify-center text-white/30 text-sm font-semibold">Empty</div>
         )}
-        {/* Reroll button */}
-        <button
-          onClick={disabled || feederRolling ? undefined : animateFeederReroll}
-          disabled={disabled || feederRolling}
-          className={`absolute top-1.5 right-1.5 p-1 rounded-md transition-colors ${disabled || feederRolling ? "cursor-default opacity-40" : "cursor-pointer hover:bg-white/20"}`}
-          style={{
-            background: "rgba(0,0,0,0.4)",
-            border: "1px solid rgba(255,255,255,0.3)",
-          }}
-        >
-          <ArrowPathIcon className="h-4 w-4 text-white" />
-        </button>
+        {canReroll && onReroll && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onReroll();
+            }}
+            className="absolute top-1.5 right-1.5 p-1 rounded-md cursor-pointer ring-2 ring-yellow-400 hover:bg-white/20"
+            style={{ background: "rgba(0,0,0,0.5)" }}
+            title="All dice show the same face — reroll the feeder"
+          >
+            <ArrowPathIcon className="h-4 w-4 text-white" />
+          </button>
+        )}
       </div>
     </div>
   );
