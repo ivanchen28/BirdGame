@@ -55,7 +55,7 @@ export function SetupModal({
       <div className="bg-emerald-950/95 border border-white/20 rounded-2xl p-6 flex flex-col gap-5 max-w-[1100px]" style={FONT}>
         <div className="text-yellow-300 text-2xl">Choose your starting hand</div>
         <div className="text-white/70 text-sm -mt-3">
-          Keep any of your 5 birds — discard 1 food for each bird you keep. Keep 1 of your 2 bonus cards.
+          Keep any of your 5 birds — discard 1 food for each bird you keep (your nectar is always kept). Keep 1 of your 2 bonus cards.
         </div>
 
         <div className="flex gap-3 flex-wrap">
@@ -97,7 +97,7 @@ export function SetupModal({
               Discard {need} food <span className="text-white/50">({discard.length}/{need} chosen)</span>
             </div>
             <div className="flex gap-2">
-              {FoodTypes.map((f) => (
+              {FoodTypes.filter((f) => f !== "nectar").map((f) => (
                 <button
                   key={f}
                   disabled={remaining[f] <= 0 || discard.length >= need}

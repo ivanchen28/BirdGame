@@ -3,9 +3,13 @@ import { randomAnswer } from "../engine/bot";
 import { ACTION_LABEL } from "../engine/rules";
 import type { Answer, GameState, Prompt } from "../engine/types";
 import { foodUrl, habitatUrl, hummingbirdUrl } from "../icons";
-import { FoodTypes, type FoodSupply, type HabitatType } from "../types";
+import { type HabitatType } from "../types";
+import { PaymentPicker } from "./PaymentPicker";
 
 const FONT = { fontFamily: "CardenioModernBold, SiliciStrong, sans-serif" };
+
+/** The prompt bar always has this height so the board below never shifts. */
+export const PROMPT_BAR_HEIGHT = 60;
 
 function Btn({
   children,
@@ -39,21 +43,6 @@ function Btn({
   );
 }
 
-function FoodRow({ payment }: { payment: Partial<FoodSupply> & { wild?: number } }) {
-  const icons = FoodTypes.flatMap((f) => Array.from({ length: payment[f] ?? 0 }, () => f));
-  const wild = payment.wild ?? 0;
-  if (icons.length === 0 && wild === 0) return <span>Free</span>;
-  return (
-    <span className="flex items-center gap-0.5">
-      {icons.map((f, i) => (
-        <img key={i} src={foodUrl(f)} alt={f} className="h-5" />
-      ))}
-      {Array.from({ length: wild }, (_, i) => (
-        <img key={`w${i}`} src={foodUrl("wild")} alt="cached food" title="Cached food spent as any food" className="h-5 ring-1 ring-yellow-300 rounded-full" />
-      ))}
-    </span>
-  );
-}
 
 const ACTION_NAMES: Record<string, string> = { playBird: "Play a bird", ...ACTION_LABEL };
 
@@ -96,15 +85,7 @@ function PromptButtons({ prompt, send, state }: { prompt: Prompt; send: (a: Answ
         </>
       );
     case "payment":
-      return (
-        <>
-          {prompt.options.map((pay, i) => (
-            <Btn key={i} onClick={() => send(pay as Answer)}>
-              <FoodRow payment={pay} />
-            </Btn>
-          ))}
-        </>
-      );
+      return <PaymentPicker key={prompt.id} prompt={prompt} onSubmit={send} />;
     case "habitat":
     case "hbHabitat":
       return (
@@ -218,26 +199,26 @@ export function PromptBar({
   const send = (a: Answer) => prompt && onAnswer(prompt, a);
   return (
     <div
-      className="sticky top-0 z-40 w-full flex items-center gap-3 px-4 py-2 border-b border-yellow-400/40"
-      style={{ background: "linear-gradient(180deg, rgba(6,40,30,0.97), rgba(6,40,30,0.9))" }}
+      className="relative shrink-0 z-40 w-full flex items-center gap-3 px-4 border-b border-yellow-400/40 overflow-hidden"
+      style={{ height: PROMPT_BAR_HEIGHT, background: "linear-gradient(180deg, rgba(6,40,30,0.97), rgba(6,40,30,0.9))" }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="flex flex-col min-w-[220px]">
+      <div className="flex flex-col justify-center min-w-[220px] max-w-[42%] shrink-0">
         {prompt ? (
           <>
-            <span className="text-yellow-300 text-lg leading-tight" style={FONT}>
+            <span className="text-yellow-300 text-lg leading-tight truncate" style={FONT} title={prompt.text}>
               {prompt.text}
             </span>
-            {hint(prompt) && <span className="text-white/60 text-xs">{hint(prompt)}</span>}
+            {hint(prompt) && <span className="text-white/60 text-xs truncate">{hint(prompt)}</span>}
           </>
         ) : (
-          <span className="text-white/80 text-lg" style={FONT}>
+          <span className="text-white/80 text-lg truncate" style={FONT} title={waitingText ?? undefined}>
             {waitingText ?? ""}
           </span>
         )}
       </div>
       {prompt && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-nowrap items-center gap-2 min-w-0 overflow-x-auto py-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           <PromptButtons prompt={prompt} send={send} state={state} />
           {prompt.optional && (
             <Btn tone="muted" onClick={() => send(null)}>
@@ -246,7 +227,7 @@ export function PromptBar({
           )}
         </div>
       )}
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-2 shrink-0">
         {canUndo && (
           <Btn tone="muted" onClick={onUndo} title="Undo your last choice">
             ↶ Undo

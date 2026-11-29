@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getBird, getBonus, getGoal, getHummingbird } from "../cardLookup";
 import { BirdCardDisplay } from "../components/BirdCardDisplay";
 import { BirdDeck } from "../components/BirdDeck";
@@ -19,7 +19,6 @@ import { HummingbirdTray } from "../components/HummingbirdTray";
 import { PersonalSupplyDisplay } from "../components/PersonalSupplyDisplay";
 import { RoundEndGoalBoard } from "../components/RoundEndGoalBoard";
 import type { FeederPick, Prompt } from "../engine/types";
-import firstPlayerIcon from "../../assets/icons/first_player.webp";
 import { foodUrl, iconUrl } from "../icons";
 import type { GameInfo } from "../liveblocks.config";
 import { useGame } from "../net/useGame";
@@ -29,14 +28,18 @@ import { randomAnswer } from "../engine/bot";
 import { AnimationLayer } from "./AnimationLayer";
 import { CardPickModal } from "./CardPickModal";
 import { FinalScores } from "./FinalScores";
-import { LogPanel } from "./LogPanel";
+import { Draggable, resetLayout, useLayoutChanged } from "./Draggable";
+import { SidePanel, type HoverCard } from "./SidePanel";
 import { PromptBar } from "./PromptBar";
 import { SetupModal } from "./SetupModal";
 
 const birdBackUrl = new URL("../../assets/cards/backgrounds/bird-background.jpg", import.meta.url).href;
+const bonusBackUrl = new URL("../../assets/cards/backgrounds/bonus-background.jpg", import.meta.url).href;
 
 const HAND_CARD_HEIGHT = 185;
 const HAND_CARD_WIDTH = HAND_CARD_HEIGHT * 0.655;
+/** Height reserved at the bottom of the page for the docked hand. */
+const HAND_DOCK_HEIGHT = HAND_CARD_HEIGHT + 24;
 const BONUS_CARD_WIDTH = HAND_CARD_HEIGHT * (1 / 1.526);
 const DECK_CARD_HEIGHT = 150;
 const DECK_CARD_WIDTH = DECK_CARD_HEIGHT * 0.655;
@@ -50,7 +53,17 @@ const TRAY_CARD_WIDTH = TRAY_CARD_HEIGHT * 0.655;
 const FONT = { fontFamily: "CardenioModernBold, SiliciStrong, sans-serif" };
 const RING = "ring-2 ring-yellow-400 shadow-[0_0_14px_rgba(250,204,21,0.7)] rounded-lg cursor-pointer";
 
-export function GameScreen({ game, myName, onLeave }: { game: GameInfo; myName: string | null; onLeave: () => void }) {
+export function GameScreen({
+  game,
+  myName,
+  onLeave,
+  onNewGame,
+}: {
+  game: GameInfo;
+  myName: string | null;
+  onLeave: () => void;
+  onNewGame?: () => void;
+}) {
   const view = useGame(game, myName);
   // Dev-only handle for debugging in the browser console.
   if (import.meta.env.DEV) (window as unknown as { __view?: unknown }).__view = view;
@@ -60,6 +73,20 @@ export function GameScreen({ game, myName, onLeave }: { game: GameInfo; myName: 
   const [follow, setFollow] = useState(true);
   const [discardModal, setDiscardModal] = useState<"bird" | "bonus" | "hummingbird" | null>(null);
   const [showFinal, setShowFinal] = useState(true);
+  const [hover, setHover] = useState<HoverCard | null>(null);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const layoutChanged = useLayoutChanged();
+
+  // Any card under the pointer (hand, board, tray, discard…) is previewed in the side panel.
+  const onPointerOver = (e: React.MouseEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-card]");
+    window.clearTimeout(hoverTimer.current);
+    if (el) {
+      const [kind, id] = el.dataset.card!.split(":");
+      const next = { kind: kind as HoverCard["kind"], id: Number(id) };
+      setHover((h) => (h && h.kind === next.kind && h.id === next.id ? h : next));
+    } else hoverTimer.current = window.setTimeout(() => setHover(null), 150);
+  };
 
   const setupPrompt = view.myPrompts.find((p) => p.kind === "setup") as Extract<Prompt, { kind: "setup" }> | undefined;
   const prompt = view.myPrompts.find((p) => p.kind !== "setup") ?? null;
@@ -122,6 +149,24 @@ export function GameScreen({ game, myName, onLeave }: { game: GameInfo; myName: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.bonusHand, me?.birdHand, handTargets.join(","), prompt?.id]);
 
+  // Someone else's hand, from their side of the table: card backs only.
+  const viewedIsMe = myIndex != null && viewing === myIndex;
+  const backItems = useMemo(
+    () => [
+      ...viewed.bonusHand.map((_, i) => ({
+        key: `bonus-back-${i}`,
+        baseWidth: BONUS_CARD_WIDTH,
+        render: (h: number) => <img src={bonusBackUrl} className="rounded-lg shadow-xl object-cover" style={{ height: h, width: h / 1.526 }} />,
+      })),
+      ...viewed.birdHand.map((_, i) => ({
+        key: `bird-back-${i}`,
+        baseWidth: HAND_CARD_WIDTH,
+        render: (h: number) => <img src={birdBackUrl} className="rounded-lg shadow-xl object-cover" style={{ height: h, width: h * 0.655 }} />,
+      })),
+    ],
+    [viewed.bonusHand.length, viewed.birdHand.length], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   // Waiting text
   const waitingOn = [...new Set(view.pending.map((p) => p.player))].filter((p) => p !== myIndex);
   let waitingText: string | null = null;
@@ -149,7 +194,11 @@ export function GameScreen({ game, myName, onLeave }: { game: GameInfo; myName: 
   const goal = state.roundEndGoalIds[state.round];
 
   return (
-    <div className="fixed inset-0 bg-gradient-to-br from-emerald-800 to-emerald-950 overflow-auto" onClick={() => undefined}>
+    <div
+      className="fixed inset-0 bg-gradient-to-br from-emerald-800 to-emerald-950 flex flex-col"
+      onMouseOver={onPointerOver}
+      onMouseLeave={() => setHover(null)}
+    >
       <PromptBar
         prompt={prompt}
         state={state}
@@ -163,196 +212,211 @@ export function GameScreen({ game, myName, onLeave }: { game: GameInfo; myName: 
           localStorage.setItem("wingspan-speed", String(s));
         }}
       />
-      <div className="flex">
-        <div className="flex-1 flex flex-col py-2 px-4 min-w-0">
-          <div className="flex items-start gap-4">
-            <div className="flex flex-col gap-1">
-              {/* Player tabs + supply */}
-              <div className="flex items-center justify-between pl-2 gap-4">
-                <div className="flex items-center gap-4">
-                  {state.players.map((p, i) => (
-                    <span
-                      key={p.name}
-                      {...anchor(`ptab:${i}`)}
-                      onClick={() => {
-                        setViewing(i);
-                        setFollow(false);
-                      }}
-                      className={`relative font-bold drop-shadow cursor-pointer transition-all border-b-2 ${
-                        i === viewing ? "" : "border-transparent opacity-50 hover:opacity-80"
-                      }`}
-                      style={{ ...FONT, fontSize: "1.8rem", color: p.cubeColor, borderColor: i === viewing ? p.cubeColor : "transparent" }}
-                      title={`${p.birdHand.length} cards in hand`}
-                    >
-                      {p.name}
-                      {state.phase === "playing" && state.activePlayer === i && (
-                        <span className="absolute -top-1 -right-3 w-2.5 h-2.5 rounded-full bg-yellow-300 animate-pulse" />
-                      )}
-                      {state.firstPlayer === i && <img src={firstPlayerIcon} className="inline h-6 ml-1 align-middle" />}
-                    </span>
-                  ))}
-                  <label className="text-white/60 text-xs flex items-center gap-1 cursor-pointer">
-                    <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
-                    follow turn
-                  </label>
+      <div className="flex-1 min-h-0 flex">
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Play area: scrolls on its own, so the prompt bar above and the hand below never move. */}
+          <div className="flex-1 min-h-0 overflow-auto">
+            <div className="flex items-start gap-4 py-3 px-4 w-max">
+              <Draggable id="board" label="player board" className="flex flex-col gap-1">
+                <div className="flex items-center justify-between pl-2 gap-4">
+                  <span className="font-bold drop-shadow" style={{ ...FONT, fontSize: "1.6rem", color: viewed.cubeColor }}>
+                    {viewedIsMe ? "Your board" : `${viewed.name}'s board`}
+                  </span>
+                  <PersonalSupplyDisplay player={viewed} playerIndex={viewing} />
                 </div>
-                <PersonalSupplyDisplay player={viewed} playerIndex={viewing} />
-              </div>
-              <GameBoard
-                player={viewed}
-                playerIndex={viewing}
-                actionTargets={boardPrompt?.kind === "action" ? boardPrompt.options : undefined}
-                onAction={(a) => answer(a)}
-                habitatTargets={boardPrompt?.kind === "habitat" ? boardPrompt.options : undefined}
-                onHabitat={(h) => answer(h)}
-                birdTargets={boardPrompt?.kind === "boardBird" ? boardPrompt.options : undefined}
-                onBird={(r) => answer({ habitat: r.habitat, index: r.index })}
-                hbTargets={boardPrompt?.kind === "hbHabitat" ? boardPrompt.options : undefined}
-                onHbHabitat={(h) => answer(h)}
-              />
-            </div>
+                <GameBoard
+                  player={viewed}
+                  playerIndex={viewing}
+                  actionTargets={boardPrompt?.kind === "action" ? boardPrompt.options : undefined}
+                  onAction={(a) => answer(a)}
+                  habitatTargets={boardPrompt?.kind === "habitat" ? boardPrompt.options : undefined}
+                  onHabitat={(h) => answer(h)}
+                  birdTargets={boardPrompt?.kind === "boardBird" ? boardPrompt.options : undefined}
+                  onBird={(r) => answer({ habitat: r.habitat, index: r.index })}
+                  hbTargets={boardPrompt?.kind === "hbHabitat" ? boardPrompt.options : undefined}
+                  onHbHabitat={(h) => answer(h)}
+                />
+              </Draggable>
 
-            {/* Feeder, supply piles, track */}
-            <div className="flex flex-col items-center gap-2 self-start">
-              <div className="text-white/80 text-sm" style={FONT}>
-                {state.phase === "ended" ? "Game over" : `Round ${state.round + 1} of 4`}
-              </div>
-              <BirdFeeder
-                dice={state.feederDice}
-                takenDice={state.takenDice}
-                rolls={state.feederRolls}
-                picks={feederPicks}
-                onPick={(pick) => (prompt?.kind === "die" ? answer(pick.die) : answer({ die: pick.die, food: pick.food }))}
-                canReroll={prompt?.kind === "feeder" && prompt.canReroll}
-                onReroll={() => answer("reroll")}
-              />
-              <div className="flex items-center gap-3">
-                <div {...anchor("foodBank")} className="flex items-center gap-1 rounded-full bg-black/30 px-3 py-1" title="Food supply">
-                  {(["invertebrate", "seed", "fruit", "fish", "rodent", "nectar"] as const).map((f) => (
-                    <img key={f} src={foodUrl(f)} className="h-5" />
-                  ))}
-                </div>
-                <div {...anchor("eggBank")} className="rounded-full bg-black/30 p-1.5" title="Egg supply">
-                  <img src={iconUrl("egg")} className="h-6" />
-                </div>
-              </div>
-              <HummingbirdTrack
-                player={viewed}
-                playerIndex={viewing}
-                targets={trackTargets}
-                onPick={(g) => answer(g)}
-              />
-            </div>
-
-            {/* Decks, goals, tray, garden */}
-            <div className="flex flex-col gap-3 self-start pt-2 items-start">
-              <div className="flex items-start gap-4">
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-start gap-3">
-                    <div {...anchor("bonusDeck")}>
-                      <BonusDeck count={state.bonusDeck.length} width={DECK_BONUS_WIDTH} height={DECK_CARD_HEIGHT} onDraw={() => {}} disabled />
-                    </div>
-                    <div {...anchor("bonusDiscard")}>
-                      <BonusDiscardPile
-                        cards={state.bonusDiscard.map(getBonus)}
-                        width={DECK_BONUS_WIDTH}
-                        height={DECK_CARD_HEIGHT}
-                        onClick={() => state.bonusDiscard.length > 0 && setDiscardModal("bonus")}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-3">
-                    <div {...anchor("deck")} className={deckTarget ? RING : ""}>
-                      <BirdDeck
-                        count={state.birdDeck.length}
-                        width={DECK_CARD_WIDTH}
-                        height={DECK_CARD_HEIGHT}
-                        onDraw={() => deckTarget && answer("deck")}
-                        disabled={!deckTarget}
-                      />
-                    </div>
-                    <div {...anchor("discard")}>
-                      <BirdDiscardPile
-                        cards={state.birdDiscard.map(getBird)}
-                        width={DECK_CARD_WIDTH}
-                        height={DECK_CARD_HEIGHT}
-                        onClick={() => state.birdDiscard.length > 0 && setDiscardModal("bird")}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <RoundEndGoalBoard
-                    state={{ goals: state.roundEndGoalIds.map(getGoal), spots: roundEndSpots }}
-                    currentRound={state.phase === "playing" ? state.round : undefined}
-                    cancelled={state.goalCancelled}
+              {/* Feeder, supply, track */}
+              <div className="flex flex-col items-center gap-3 self-start">
+                <Draggable id="feeder" label="birdfeeder" className="flex flex-col items-center gap-2">
+                  <BirdFeeder
+                    dice={state.feederDice}
+                    takenDice={state.takenDice}
+                    rolls={state.feederRolls}
+                    picks={feederPicks}
+                    onPick={(pick) => (prompt?.kind === "die" ? answer(pick.die) : answer({ die: pick.die, food: pick.food }))}
+                    canReroll={prompt?.kind === "feeder" && prompt.canReroll}
+                    onReroll={() => answer("reroll")}
                   />
-                  {goal != null && state.phase === "playing" && (
-                    <div className="text-white/70 text-xs max-w-[260px]">This round: {getGoal(goal).Goal.replace(/\[|\]/g, "")}</div>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <BirdTray
-                  cards={state.birdTray}
-                  cardWidth={TRAY_CARD_WIDTH}
-                  cardHeight={TRAY_CARD_HEIGHT}
-                  targets={trayTargets}
-                  onPick={(i) => answer(i)}
-                />
-              </div>
-              <div className="flex items-start gap-3">
-                <HummingbirdTray
-                  slots={state.hummingbirdTray}
-                  cardWidth={DECK_HB_WIDTH}
-                  cardHeight={DECK_HB_HEIGHT}
-                  targets={gardenTargets}
-                  onPick={(i) => answer(i)}
-                />
-                <div className="flex flex-col items-center gap-2 pt-1">
-                  <div {...anchor("hbDeck")} className={hbDeckTarget ? RING : ""}>
-                    <HummingbirdDeck
-                      count={state.hummingbirdDeck.length}
-                      width={DECK_HB_WIDTH}
-                      height={DECK_HB_HEIGHT}
-                      onDraw={() => hbDeckTarget && answer("deck")}
-                      disabled={!hbDeckTarget}
-                    />
+                  <div className="flex items-center gap-3">
+                    <div {...anchor("foodBank")} className="flex items-center gap-1 rounded-full bg-black/30 px-3 py-1" title="Food supply">
+                      {(["invertebrate", "seed", "fruit", "fish", "rodent", "nectar"] as const).map((f) => (
+                        <img key={f} src={foodUrl(f)} className="h-5" />
+                      ))}
+                    </div>
+                    <div {...anchor("eggBank")} className="rounded-full bg-black/30 p-1.5" title="Egg supply">
+                      <img src={iconUrl("egg")} className="h-6" />
+                    </div>
                   </div>
-                  <div {...anchor("hbDiscard")}>
-                    <HummingbirdDiscardPile
-                      cards={state.hummingbirdDiscard.map(getHummingbird)}
-                      width={DECK_HB_WIDTH}
-                      onClick={() => state.hummingbirdDiscard.length > 0 && setDiscardModal("hummingbird")}
+                </Draggable>
+                <Draggable id="track" label="hummingbird track">
+                  <HummingbirdTrack player={viewed} playerIndex={viewing} targets={trackTargets} onPick={(g) => answer(g)} />
+                </Draggable>
+              </div>
+
+              {/* Decks, goals, tray, garden */}
+              <div className="flex flex-col gap-3 self-start pt-2 items-start">
+                <div className="flex items-start gap-4">
+                  <Draggable id="decks" label="decks" className="flex flex-col gap-3">
+                    <div className="flex items-start gap-3">
+                      <div {...anchor("bonusDeck")}>
+                        <BonusDeck count={state.bonusDeck.length} width={DECK_BONUS_WIDTH} height={DECK_CARD_HEIGHT} onDraw={() => {}} disabled />
+                      </div>
+                      <div {...anchor("bonusDiscard")}>
+                        <BonusDiscardPile
+                          cards={state.bonusDiscard.map(getBonus)}
+                          width={DECK_BONUS_WIDTH}
+                          height={DECK_CARD_HEIGHT}
+                          onClick={() => state.bonusDiscard.length > 0 && setDiscardModal("bonus")}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <div {...anchor("deck")} className={deckTarget ? RING : ""}>
+                        <BirdDeck
+                          count={state.birdDeck.length}
+                          width={DECK_CARD_WIDTH}
+                          height={DECK_CARD_HEIGHT}
+                          onDraw={() => deckTarget && answer("deck")}
+                          disabled={!deckTarget}
+                        />
+                      </div>
+                      <div {...anchor("discard")}>
+                        <BirdDiscardPile
+                          cards={state.birdDiscard.map(getBird)}
+                          width={DECK_CARD_WIDTH}
+                          height={DECK_CARD_HEIGHT}
+                          onClick={() => state.birdDiscard.length > 0 && setDiscardModal("bird")}
+                        />
+                      </div>
+                    </div>
+                  </Draggable>
+                  <Draggable id="goals" label="round goals" className="flex flex-col gap-1">
+                    <RoundEndGoalBoard
+                      state={{ goals: state.roundEndGoalIds.map(getGoal), spots: roundEndSpots }}
+                      currentRound={state.phase === "playing" ? state.round : undefined}
+                      cancelled={state.goalCancelled}
                     />
-                  </div>
+                    {goal != null && state.phase === "playing" && (
+                      <div className="text-white/70 text-xs max-w-[260px]">This round: {getGoal(goal).Goal.replace(/\[|\]/g, "")}</div>
+                    )}
+                  </Draggable>
                 </div>
+                <Draggable id="tray" label="bird tray">
+                  <BirdTray
+                    cards={state.birdTray}
+                    cardWidth={TRAY_CARD_WIDTH}
+                    cardHeight={TRAY_CARD_HEIGHT}
+                    targets={trayTargets}
+                    onPick={(i) => answer(i)}
+                  />
+                </Draggable>
+                <Draggable id="garden" label="hummingbird garden" className="flex items-start gap-3">
+                  <HummingbirdTray
+                    slots={state.hummingbirdTray}
+                    cardWidth={DECK_HB_WIDTH}
+                    cardHeight={DECK_HB_HEIGHT}
+                    targets={gardenTargets}
+                    onPick={(i) => answer(i)}
+                  />
+                  <div className="flex flex-col items-center gap-2 pt-1">
+                    <div {...anchor("hbDeck")} className={hbDeckTarget ? RING : ""}>
+                      <HummingbirdDeck
+                        count={state.hummingbirdDeck.length}
+                        width={DECK_HB_WIDTH}
+                        height={DECK_HB_HEIGHT}
+                        onDraw={() => hbDeckTarget && answer("deck")}
+                        disabled={!hbDeckTarget}
+                      />
+                    </div>
+                    <div {...anchor("hbDiscard")}>
+                      <HummingbirdDiscardPile
+                        cards={state.hummingbirdDiscard.map(getHummingbird)}
+                        width={DECK_HB_WIDTH}
+                        onClick={() => state.hummingbirdDiscard.length > 0 && setDiscardModal("hummingbird")}
+                      />
+                    </div>
+                  </div>
+                </Draggable>
               </div>
             </div>
           </div>
-
-          {/* Hand */}
-          <div className="flex items-end mt-2" style={{ minHeight: HAND_CARD_HEIGHT + 12 }} {...anchor(myIndex != null ? `hand:${myIndex}` : "hand")}>
+          {/* Hand: its own strip at the bottom, always fully visible. Shows the viewed player's hand (backs if it isn't yours). */}
+          <div
+            className="relative z-20 shrink-0 flex items-end px-4 pb-3 border-t border-white/10"
+            style={{ height: HAND_DOCK_HEIGHT }}
+            {...anchor(`hand:${viewing}`)}
+          >
             <div className="flex-1 min-w-0">
-              {me ? (
+              {viewedIsMe ? (
                 dockItems.length > 0 ? (
                   <CardDock items={dockItems} baseHeight={HAND_CARD_HEIGHT} maxScale={1.8} />
                 ) : (
                   <div className="text-white/40 px-4">Your hand is empty</div>
                 )
+              ) : backItems.length > 0 ? (
+                <CardDock items={backItems} baseHeight={HAND_CARD_HEIGHT} maxScale={1} />
               ) : (
-                <div className="text-white/50 px-4">You are spectating.</div>
+                <div className="text-white/40 px-4">{viewed.name}'s hand is empty</div>
               )}
             </div>
-            {viewing !== myIndex && (
-              <div className="flex items-center gap-2 px-4 text-white/70" style={FONT}>
-                <img src={birdBackUrl} className="h-12 rounded" />
-                {viewed.name}: {viewed.birdHand.length} cards
+            {!viewedIsMe && (
+              <div className="shrink-0 px-4 text-white/70 text-sm text-right" style={FONT}>
+                {viewed.name}'s hand
+                <div className="text-white/50 text-xs">
+                  {viewed.birdHand.length} bird{viewed.birdHand.length === 1 ? "" : "s"} · {viewed.bonusHand.length} bonus
+                </div>
               </div>
             )}
           </div>
         </div>
-        <LogPanel log={view.log} players={state.players} />
+        <SidePanel
+          state={state}
+          myIndex={myIndex}
+          viewing={viewing}
+          onView={(i) => {
+            setViewing(i);
+            setFollow(false);
+          }}
+          deciding={[...new Set(view.pending.map((p) => p.player))]}
+          log={view.log}
+          hover={hover}
+          controls={
+            <>
+              <label className="flex items-center gap-1 cursor-pointer" title="Show whoever is taking their turn">
+                <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+                follow turn
+              </label>
+              {layoutChanged && (
+                <button onClick={resetLayout} className="hover:text-white cursor-pointer" title="Put the table pieces back where they started">
+                  Reset layout
+                </button>
+              )}
+              <span className="ml-auto flex gap-3">
+                {onNewGame && (
+                  <button onClick={onNewGame} className="hover:text-white cursor-pointer">
+                    New game
+                  </button>
+                )}
+                <button onClick={onLeave} className="hover:text-white cursor-pointer">
+                  ← Leave
+                </button>
+              </span>
+            </>
+          }
+        />
       </div>
 
       <AnimationLayer frames={view.frames} onFrameDone={view.consumeFrame} speed={speed} />
@@ -372,18 +436,12 @@ export function GameScreen({ game, myName, onLeave }: { game: GameInfo; myName: 
       {state.phase === "ended" && !showFinal && (
         <button
           onClick={() => setShowFinal(true)}
-          className="fixed bottom-4 right-[22rem] z-40 px-4 py-2 rounded-lg bg-yellow-400 text-emerald-950 cursor-pointer"
+          className="fixed top-[72px] right-[22rem] z-40 px-4 py-2 rounded-lg bg-yellow-400 text-emerald-950 cursor-pointer"
           style={FONT}
         >
           Show scores
         </button>
       )}
-      <button
-        onClick={onLeave}
-        className="fixed bottom-3 left-3 z-30 text-white/40 hover:text-white/80 text-xs cursor-pointer"
-      >
-        ← Leave room
-      </button>
 
       {discardModal === "bird" && (
         <CardListModal

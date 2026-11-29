@@ -70,6 +70,7 @@ export function BonusCardDisplay({ card, cardHeight = CARD_HEIGHT }: BonusCardDi
 
   return (
     <div
+      data-card={`bonus:${card.id}`}
       className="relative bg-[#f5f6f1] rounded-lg overflow-hidden shadow-xl flex flex-col"
       style={{ width: cardWidth, height: cardHeight }}
     >

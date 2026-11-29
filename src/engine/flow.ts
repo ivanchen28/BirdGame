@@ -109,7 +109,7 @@ export function* mainFlow(g: Engine): Flow {
 
 function* setupFlow(g: Engine): Flow {
   const s = g.state;
-  g.logLine("Choose which birds and bonus card to keep. Discard 1 food for each bird you keep.");
+  g.logLine("Choose which birds and bonus card to keep. Discard 1 food (not nectar) for each bird you keep.");
   const answers = yield* askAll(
     s.players.map((pl, p) => ({
       player: p,
@@ -151,7 +151,7 @@ function validSetup(pl: Player, a: Answer): boolean {
   if (ans.discard.length !== ans.birds.length) return false;
   const left = { ...pl.food };
   for (const f of ans.discard) {
-    if (!(FoodTypes as readonly string[]).includes(f) || left[f] <= 0) return false;
+    if (!(FoodTypes as readonly string[]).includes(f) || f === "nectar" || left[f] <= 0) return false;
     left[f]--;
   }
   return true;

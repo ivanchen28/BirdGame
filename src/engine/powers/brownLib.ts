@@ -112,9 +112,11 @@ export const trayPick =
   (pred: CardPred, opts: { mayResetOrRefill?: boolean; tuck?: boolean; text?: string } = {}): Effect =>
   function* (c) {
     if (opts.mayResetOrRefill) {
+      const s0 = S(c);
+      const canRefill = s0.birdTray.some((x) => x == null) && s0.birdDeck.length + s0.birdDiscard.length > 0;
       const choice = yield* chooseOption(c.p, "Before taking a card:", [
         { value: "none", label: "Use the tray as it is" },
-        { value: "refill", label: "Refill the tray" },
+        ...(canRefill ? [{ value: "refill", label: "Refill the tray" }] : []),
         { value: "reset", label: "Reset the tray" },
       ]);
       if (choice === "refill") refillTray(c.g);

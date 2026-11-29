@@ -31,6 +31,7 @@ import {
   FOOD_LABEL,
   hasSilhouette,
   MAT,
+  isValidPayment,
   paymentOptions,
   totalEggs,
   type Payment,
@@ -800,12 +801,27 @@ function* payEggs(g: Engine, p: number, n: number): Flow {
 
 function* payFood(g: Engine, p: number, bird: BirdCard, name: string, habitat: HabitatType): Flow<string[]> {
   const pl = g.state.players[p];
-  const payment = yield* ask<Payment>(p, {
-    kind: "payment",
-    text: `Choose how to pay for your ${name}`,
-    options: paymentOptions(bird, spendablePool(pl, "play"), wildCachePool(pl, "play")),
-    birdId: bird.id,
-  });
+  const pool = spendablePool(pl, "play");
+  const wildPool = wildCachePool(pl, "play");
+  // Always ask (even for free birds or a single way to pay) so the player confirms what they spend.
+  const payment = yield* ask<Payment>(
+    p,
+    {
+      kind: "payment",
+      text: (bird.Food ?? []).length ? `Pay for your ${name} — pick food one at a time` : `Play your ${name} (no food cost)`,
+      options: paymentOptions(bird, pool, wildPool),
+      birdId: bird.id,
+      cost: [...((bird.Food ?? []) as string[])],
+      orCost: !!bird.OrFoodCost,
+      pool,
+      wildPool,
+    },
+    {
+      noAuto: true,
+      validate: (a) =>
+        !!a && typeof a === "object" && !Array.isArray(a) && isValidPayment(bird, pool, wildPool, a as Payment),
+    },
+  );
   // Supply first; cached food only for what the supply can't cover.
   for (const f of FoodTypes) for (let i = 0; i < (payment[f] ?? 0); i++) spendFoodLast(g, p, f, "play", habitat);
   for (let i = 0; i < (payment.wild ?? 0); i++) spendWildFromCache(g, p);
@@ -828,13 +844,17 @@ export function* playBird(g: Engine, p: number, opts: PlayOptions = {}): Flow<nu
     const picked = yield* chooseCards(p, opts.text ?? "Choose a bird to play (or none)", "bird", playable.map((o) => o.birdId), 0, 1);
     chosenId = picked[0] ?? null;
   } else {
-    chosenId = yield* ask<number | null>(p, {
-      kind: "handBird",
-      text: opts.text ?? "Choose a bird from your hand to play",
-      options: playable.map((o) => o.birdId),
-      optional: !opts.isAction,
-      skipLabel: "Don't play",
-    });
+    chosenId = yield* ask<number | null>(
+      p,
+      {
+        kind: "handBird",
+        text: opts.text ?? "Choose a bird from your hand to play",
+        options: playable.map((o) => o.birdId),
+        optional: !opts.isAction,
+        skipLabel: "Don't play",
+      },
+      { noAuto: true },
+    );
   }
   if (chosenId == null) return null;
   const choice = playable.find((o) => o.birdId === chosenId)!;
@@ -1001,8 +1021,24 @@ export function* hummingbirdAction(
   hab.hummingbird = null;
   g.emit({ t: "card", kind: "hummingbird", cardId: id, faceUp: true, from: A.hb(p, h), to: A.garden(slot) });
   g.logLine(`${pl.name} returned a ${hb["Common name"]} to the garden.`, p);
-  const groups = [...new Set([hb.Group, ...(covered != null ? [getHummingbird(covered).Group] : [])])];
-  const group = yield* ask<HummingbirdGroup>(p, { kind: "group", text: "Choose which hummingbird token to advance", options: groups });
+  // Advance the token of the returned hummingbird or of the one it now covers — the player picks.
+  let group: HummingbirdGroup = hb.Group;
+  if (covered != null) {
+    const cov = getHummingbird(covered);
+    const pick = yield* ask<string>(
+      p,
+      {
+        kind: "choice",
+        text: "Advance which hummingbird's token?",
+        options: [
+          { value: "returned", label: `${hb["Common name"]} (${hb.Group}) — returned` },
+          { value: "covered", label: `${cov["Common name"]} (${cov.Group}) — covered` },
+        ],
+      },
+      { noAuto: true },
+    );
+    if (pick === "covered") group = cov.Group;
+  }
   yield* advanceTrack(g, p, group);
   return true;
 }

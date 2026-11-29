@@ -96,6 +96,7 @@ export function BirdCardDisplay({ bird, cardHeight = CARD_HEIGHT }: BirdCardDisp
 
   return (
     <div
+      data-card={`bird:${bird.id}`}
       className="relative bg-no-repeat rounded-lg overflow-hidden shadow-xl bg-[#f5f6f1]"
       style={{
         width: cardWidth,

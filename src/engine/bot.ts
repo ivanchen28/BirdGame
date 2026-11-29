@@ -12,7 +12,7 @@ export function randomAnswer(prompt: Prompt, state: GameState, rand: () => numbe
     const supply = { ...pl.food };
     const discard: FoodType[] = [];
     for (let i = 0; i < birds.length; i++) {
-      const avail = FoodTypes.filter((f) => supply[f] > 0);
+      const avail = FoodTypes.filter((f) => f !== "nectar" && supply[f] > 0);
       const f = pick(avail);
       supply[f]--;
       discard.push(f);

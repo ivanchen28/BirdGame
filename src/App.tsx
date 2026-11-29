@@ -100,13 +100,13 @@ function Room({ code, onLeave }: { code: string; onLeave: () => void }) {
   const inGame = !!playerName && game.players.some((p) => p.name === playerName);
   return (
     <>
-      <GameScreen key={game.seed} game={game} myName={inGame ? playerName : null} onLeave={onLeave} />
-      <button
-        onClick={() => confirm("End this game for everyone and return to the lobby?") && newGame()}
-        className="fixed bottom-3 left-28 z-30 text-white/40 hover:text-white/80 text-xs cursor-pointer"
-      >
-        New game
-      </button>
+      <GameScreen
+        key={game.seed}
+        game={game}
+        myName={inGame ? playerName : null}
+        onLeave={onLeave}
+        onNewGame={() => confirm("End this game for everyone and return to the lobby?") && newGame()}
+      />
     </>
   );
 }

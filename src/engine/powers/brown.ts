@@ -294,12 +294,13 @@ export const BROWN: Record<string, Effect> = {
   "All players may cache 1 [invertebrate] from their personal supply on a bird in their [grassland].": allPlayers(cacheOnBirds("invertebrate", 1, F.habitat("grassland"), true)),
   "Discard 1 [card] in the tray with a “When Activated” (brown) power; you may copy its power. You may reset or refill the tray before discarding.":
     function* (c) {
+      const canRefill = S(c).birdTray.some((x) => x == null) && S(c).birdDeck.length + S(c).birdDiscard.length > 0;
       const choice = yield* ask<string>(c.p, {
         kind: "choice",
         text: "Before discarding from the tray:",
         options: [
           { value: "none", label: "Use the tray as it is" },
-          { value: "refill", label: "Refill the tray" },
+          ...(canRefill ? [{ value: "refill", label: "Refill the tray" }] : []),
           { value: "reset", label: "Reset the tray" },
         ],
       });
@@ -598,22 +599,38 @@ export const BROWN: Record<string, Effect> = {
   "Draw 3 [card] from the deck. Keep 1 or tuck 1 behind this bird. Then return the other 2 to the top of the deck, in either order.": keepOneReturnRest(3, { tuckOption: true }),
   "Draw any number of [card] from the tray with total wingspan less than 45cm and tuck them behind this bird. You may refill the tray before doing so.":
     function* (c) {
-      if (yield* yesNo(c.p, "Refill the tray first?")) refillTray(c.g);
       const s = S(c);
-      let total = 0;
-      let n = 0;
-      for (;;) {
-        const opts = s.birdTray.filter((x): x is number => x != null && total + (Number(getBird(x).Wingspan) || 999) < 45);
-        if (!opts.length) break;
-        const picked = yield* chooseCards(c.p, `Tuck a tray bird (total wingspan so far ${total}cm, must stay under 45)`, "bird", opts, 0, 1);
-        if (!picked.length) break;
-        const i = s.birdTray.indexOf(picked[0]);
+      const canRefill = s.birdTray.some((x) => x == null) && s.birdDeck.length + s.birdDiscard.length > 0;
+      if (canRefill && (yield* yesNo(c.p, "Refill the tray first?"))) refillTray(c.g);
+      const span = (id: number) => Number(getBird(id).Wingspan);
+      const opts = s.birdTray.filter((x): x is number => x != null && span(x) < 45);
+      if (!opts.length) return false;
+      const picked = yield* ask<number[]>(
+        c.p,
+        {
+          kind: "cards",
+          text: "Tuck any tray birds whose total wingspan is under 45cm",
+          options: [],
+          cardKind: "bird",
+          cards: opts,
+          min: 0,
+          max: opts.length,
+          maxTotalWingspan: 45,
+        },
+        {
+          validate: (a) =>
+            Array.isArray(a) &&
+            new Set(a).size === a.length &&
+            a.every((x) => typeof x === "number" && opts.includes(x)) &&
+            (a as number[]).reduce((t, id) => t + span(id), 0) < 45,
+        },
+      );
+      for (const id of picked) {
+        const i = s.birdTray.indexOf(id);
         s.birdTray[i] = null;
-        tuckCard(c.g, c.p, self(c)!, picked[0], A.tray(i));
-        total += Number(getBird(picked[0]).Wingspan) || 0;
-        n++;
+        tuckCard(c.g, c.p, self(c)!, id, A.tray(i));
       }
-      return n > 0;
+      return picked.length > 0;
     },
   "If there is at least 1 bird on the tray that has [invertebrate] in its food cost, tuck 1 of them behind this bird.": trayPick(C.eats("invertebrate"), { tuck: true }),
   "Trade 1 [wild] for any other type from the supply.": ifDone(discardFood("wild"), gainSupply("wild", 1)),
