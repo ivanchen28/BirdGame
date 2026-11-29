@@ -1,6 +1,7 @@
 import trackBg from "../../assets/hummingbird-track-background.png";
 import { hummingbirdUrl } from "../icons";
 import { HummingbirdGroups, type HummingbirdGroup, type Player } from "../types";
+import { anchor } from "../ui/anchors";
 
 // Row indices are bottom-up: 0 = bottom (start row), 8 = top (10 pts)
 const POINTS_BY_ROW = [-3, 0, 1, 2, 3, 4, 6, 8, 10];
@@ -13,23 +14,17 @@ function hasSilhouette(pattern: number, row: number): boolean {
 
 interface HummingbirdTrackProps {
   player: Player;
-  onMove?: (group: HummingbirdGroup, delta: number) => void;
+  playerIndex: number;
+  /** Token columns that can be picked right now. */
+  targets?: HummingbirdGroup[];
+  onPick?: (group: HummingbirdGroup) => void;
 }
 
-export const HummingbirdTrack: React.FC<HummingbirdTrackProps> = ({ player, onMove }) => {
+export const HummingbirdTrack: React.FC<HummingbirdTrackProps> = ({ player, playerIndex, targets, onPick }) => {
   const { hummingbirdTrackPattern, hummingbirdTrack } = player;
 
-  const handleClick = (group: HummingbirdGroup, e: React.MouseEvent) => {
-    if (!onMove) return;
-    const pos = hummingbirdTrack[group];
-    const delta = e.shiftKey ? -1 : 1;
-    const next = pos + delta;
-    if (next < 0 || next > 8) return;
-    onMove(group, delta);
-  };
-
   return (
-    <div className="inline-flex flex-col rounded-lg border border-gray-400 bg-gray-200 p-1">
+    <div {...anchor(`track:${playerIndex}`)} className="inline-flex flex-col rounded-lg border border-gray-400 bg-gray-200 p-1">
       <div className="flex">
         {/* Hummingbird grid with background */}
         <div
@@ -48,11 +43,22 @@ export const HummingbirdTrack: React.FC<HummingbirdTrackProps> = ({ player, onMo
               const iconHere = hummingbirdTrack[group] === row;
               const silhouette = hasSilhouette(hummingbirdTrackPattern[colIdx], row);
               const isStartRow = row === 0;
+              const isTarget = iconHere && !!targets?.includes(group);
               return (
                 <div
                   key={`${row}-${group}`}
-                  className={`relative flex h-8 w-8 items-center justify-center border border-gray-200/50${iconHere ? " cursor-pointer" : ""}`}
-                  onClick={iconHere ? (e) => handleClick(group, e) : undefined}
+                  {...anchor(`track:${playerIndex}:${group}:${row}`)}
+                  className={`relative flex h-8 w-8 items-center justify-center border border-gray-200/50${
+                    isTarget ? " cursor-pointer ring-2 ring-yellow-400 bg-yellow-200/60 rounded" : ""
+                  }`}
+                  onClick={
+                    isTarget
+                      ? (e) => {
+                          e.stopPropagation();
+                          onPick?.(group);
+                        }
+                      : undefined
+                  }
                 >
                   {/* START letter shown in row 0 only when the icon has moved away */}
                   {isStartRow && !iconHere && (

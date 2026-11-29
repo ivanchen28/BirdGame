@@ -1,43 +1,49 @@
-import { createClient } from "@liveblocks/client";
+import { createClient, LiveList } from "@liveblocks/client";
 import { createRoomContext } from "@liveblocks/react";
-import type { Die, Player } from "./types";
+import type { Action } from "./engine/types";
 
 const client = createClient({
   publicApiKey: "pk_prod_YrPRZ9Jq9G6RnsNXsozxohxv-knwkFi02iqrbxoNUCZkXZifXE0ER9RKNqBUhfEw",
 });
 
-type Presence = {
+export type Presence = {
   name: string | null;
   color: string | null;
 };
 
-const initialPresence: Presence = { name: null, color: null };
+export const initialPresence: Presence = { name: null, color: null };
 
-type Storage = {
-  gamePhase: "lobby" | "playing";
-  birdDeck: number[];
-  birdTray: (number | null)[];
-  bonusDeck: number[];
-  birdDiscard: number[];
-  bonusDiscard: number[];
-  hummingbirdDeck: number[];
-  hummingbirdTray: number[][];
-  hummingbirdDiscard: number[];
-  roundEndGoalIds: number[];
-  feederDice: Die[];
-  takenDice: Die[];
-  firstPlayer: string;
-  player1: Player | null;
-  player2: Player | null;
-  player3: Player | null;
-  player4: Player | null;
-  initialized: boolean;
+export type LobbyPlayer = { name: string; color: string };
+
+export type GameInfo = {
+  seed: string;
+  players: LobbyPlayer[];
+  startedAt: number;
 };
 
-export const { RoomProvider, useStorage, useMutation, useUpdateMyPresence, useOthers, useSelf } = createRoomContext<
-  Presence,
-  Storage
->(client);
+/**
+ * Storage v2: only the lobby, the game setup (seed + seating) and the append-only action log.
+ * The whole game state is derived on every client by replaying `actions` through the engine.
+ */
+export type Storage = {
+  version: number;
+  lobby: LobbyPlayer[];
+  game: GameInfo | null;
+  actions: LiveList<Action>;
+};
 
-export { initialPresence };
-export type { Presence };
+export const STORAGE_VERSION = 2;
+
+export function createInitialStorage(): Storage {
+  return { version: STORAGE_VERSION, lobby: [], game: null, actions: new LiveList<Action>([]) };
+}
+
+/** Each game lives in its own room. Old manual-mode rooms ("wingspan-game") are left untouched. */
+export function roomIdFor(code: string): string {
+  return `wingspan-v2-${code.toLowerCase()}`;
+}
+
+const roomContext = createRoomContext<Presence, Storage>(client);
+export const { RoomProvider } = roomContext;
+// Suspense hooks: storage is always loaded when components render (wrapped in ClientSideSuspense).
+export const { useStorage, useMutation, useUpdateMyPresence, useOthers, useSelf } = roomContext.suspense;

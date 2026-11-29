@@ -1,7 +1,7 @@
-import { ArrowPathIcon } from "@heroicons/react/24/solid";
 import greenRotatedBg from "../../assets/powers/green_rotated.png";
 import { iconUrl } from "../icons";
 import type { RoundEndGoalBoardState } from "../types";
+import { anchor } from "../ui/anchors";
 import { ActionCube } from "./ActionCube";
 import { RoundEndGoalDisplay } from "./RoundEndGoalDisplay";
 
@@ -16,33 +16,18 @@ const POINTS = [
 
 interface RoundEndGoalBoardProps {
   state: RoundEndGoalBoardState;
-  onReroll?: () => void;
-  placingCube?: boolean;
-  onPlaceCube?: (round: number, placement: number) => void;
-  onRemoveCube?: (round: number, placement: number, cubeColor: string) => void;
+  /** Highlight the column of the round in progress. */
+  currentRound?: number;
+  /** Rounds whose goal tile was taken by a power (no goal scored). */
+  cancelled?: boolean[];
 }
 
-export const RoundEndGoalBoard: React.FC<RoundEndGoalBoardProps> = ({
-  state,
-  onReroll,
-  placingCube,
-  onPlaceCube,
-  onRemoveCube,
-}) => {
+export const RoundEndGoalBoard: React.FC<RoundEndGoalBoardProps> = ({ state, currentRound, cancelled }) => {
+  const placingCube = false;
   const boxSize = 48;
 
   return (
     <div className="relative bg-white border-2 border-gray-300 rounded-xl flex flex-col items-center justify-start p-2 gap-2 h-fit w-fit">
-      <button
-        onClick={onReroll}
-        className="absolute top-1.5 right-1.5 p-1 rounded-md cursor-pointer transition-colors hover:bg-gray-200"
-        style={{
-          background: "rgba(0,0,0,0.08)",
-          border: "1px solid rgba(0,0,0,0.15)",
-        }}
-      >
-        <ArrowPathIcon className="h-4 w-4 text-gray-500" />
-      </button>
       <h3
         className="text-gray-600 font-bold tracking-wide"
         style={{ fontFamily: "CardenioModernBold, SiliciStrong, sans-serif", fontSize: "1rem" }}
@@ -51,14 +36,25 @@ export const RoundEndGoalBoard: React.FC<RoundEndGoalBoardProps> = ({
       </h3>
       <div className="flex gap-2">
         {ROUNDS.map((label, colIdx) => (
-          <div key={label} className="flex flex-col items-center gap-0.5">
+          <div
+            key={label}
+            {...anchor(`goal:${colIdx}`)}
+            className={`flex flex-col items-center gap-0.5 rounded-md px-0.5 ${currentRound === colIdx ? "bg-yellow-100" : ""}`}
+          >
             <span
               className="text-gray-600 text-center leading-tight"
               style={{ fontFamily: "CardenioModernBold, SiliciStrong, sans-serif", fontSize: "0.75rem" }}
             >
               {label}
             </span>
-            {state.goals[colIdx] ? (
+            {cancelled?.[colIdx] ? (
+              <div
+                className="border-2 border-dashed border-gray-400 bg-gray-100 text-gray-500 text-[10px] flex items-center justify-center text-center"
+                style={{ width: boxSize + 4, height: boxSize + 4 }}
+              >
+                Tile taken
+              </div>
+            ) : state.goals[colIdx] ? (
               <RoundEndGoalDisplay goal={state.goals[colIdx]} size={boxSize} />
             ) : (
               <div
@@ -94,18 +90,11 @@ export const RoundEndGoalBoard: React.FC<RoundEndGoalBoardProps> = ({
                 return (
                   <div
                     key={rowIdx}
+                    {...anchor(`goal:${colIdx}:${rowIdx}`)}
                     className={`relative flex flex-col items-center justify-center ${rowIdx > 0 ? "border-t border-gray-400" : ""} ${
                       placingCube ? "cursor-pointer hover:bg-yellow-100/50 transition-colors" : ""
                     }`}
                     style={{ width: boxSize, height: boxSize }}
-                    onClick={
-                      placingCube
-                        ? (e) => {
-                            e.stopPropagation();
-                            onPlaceCube?.(colIdx, rowIdx);
-                          }
-                        : undefined
-                    }
                   >
                     <div className="flex items-center gap-0.5">
                       <span
@@ -127,16 +116,7 @@ export const RoundEndGoalBoard: React.FC<RoundEndGoalBoardProps> = ({
                     {cubes.length > 0 && (
                       <div className="absolute bottom-0.5 right-0.5 flex gap-px">
                         {cubes.map((color, ci) => (
-                          <button
-                            key={ci}
-                            className="cursor-pointer hover:brightness-125 transition-all"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onRemoveCube?.(colIdx, rowIdx, color);
-                            }}
-                          >
-                            <ActionCube color={color} size={18} />
-                          </button>
+                          <ActionCube key={ci} color={color} size={18} />
                         ))}
                       </div>
                     )}
