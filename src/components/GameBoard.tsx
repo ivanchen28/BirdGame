@@ -239,7 +239,7 @@ const BirdSlot: React.FC<{
   );
 };
 
-/** Height of the "play a bird" strip, and of each habitat row (fits a 225.5px played card). */
+/** Height of the "play a bird" row (its own row above the habitats), and of each habitat row (fits a 225.5px played card). */
 const HEADER_H = 36;
 const ROW_H = 720 * 0.315;
 const ROW_GAP = 4;
@@ -277,13 +277,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const isBirdTarget = (habitat: HabitatType, index: number) =>
     !!birdTargets?.some((r) => r.habitat === habitat && r.index === index);
   return (
-    <div {...anchor(`board:${p}`)} className="relative rounded-xl overflow-hidden shadow-lg" style={{ minWidth: "1020px" }}>
-      {/* The "play a bird" bar has its own strip; the habitat art starts below it. */}
-      <div className="absolute inset-x-0 top-0 bg-emerald-950/90 border-b border-white/15" style={{ height: HEADER_H }} />
-      <div
-        className="absolute inset-x-0 bottom-0"
-        style={{ top: HEADER_H, backgroundImage: `url(${boardBg})`, backgroundSize: "cover", backgroundPosition: "left center" }}
-      />
+    <div
+      {...anchor(`board:${p}`)}
+      className="relative rounded-xl overflow-hidden shadow-lg"
+      style={{ minWidth: "1020px", backgroundImage: `url(${boardBg})`, backgroundSize: "cover", backgroundPosition: "left center" }}
+    >
       {/* Layout: unified grid with hummingbird + bird columns */}
       <div
         className="relative grid gap-1 px-1 pb-1"

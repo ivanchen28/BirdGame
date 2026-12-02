@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { getBird, getBonus, getHummingbird } from "../cardLookup";
+import { getBird, getBonus, getHummingbird, resolvePlayedBird } from "../cardLookup";
 import { ActionCube } from "../components/ActionCube";
 import { BirdCardDisplay } from "../components/BirdCardDisplay";
 import { BonusCardDisplay } from "../components/BonusCardDisplay";
 import { HummingbirdCardDisplay } from "../components/HummingbirdCardDisplay";
+import { PlayedBirdCardDisplay } from "../components/PlayedBirdCardDisplay";
 import type { GameState } from "../engine/types";
 import firstPlayerIcon from "../../assets/icons/first_player.webp";
 import { foodUrl, iconUrl } from "../icons";
-import { FoodTypes, HabitatTypes, type Player } from "../types";
+import { FoodTypes, HabitatTypes, type HabitatType, type Player } from "../types";
 import { anchor } from "./anchors";
 import { LogPanel } from "./LogPanel";
 
@@ -18,7 +19,12 @@ const bonusBackUrl = new URL("../../assets/cards/backgrounds/bonus-background.jp
 export const SIDE_PANEL_WIDTH = "21rem";
 
 /** A card the pointer is over, shown large in the panel. */
-export type HoverCard = { kind: "bird" | "bonus" | "hummingbird"; id: number };
+export type HoverCard = {
+  kind: "bird" | "bonus" | "hummingbird";
+  id: number;
+  /** Set when the card is a bird on someone's board. */
+  played?: { p: number; habitat: HabitatType; index: number };
+};
 
 function eggsOnBoard(p: Player) {
   return HabitatTypes.reduce((t, h) => t + p.habitats[h].birds.reduce((s, b) => s + b.eggsLaid, 0), 0);
@@ -101,28 +107,53 @@ function PlayerSummary({
   );
 }
 
-function CardPreview({ card }: { card: HoverCard }) {
+/** The size cards are normally drawn at on the table; the preview is this exact card, scaled up. */
+const BASE_HEIGHT = 225.5;
+const CARD_RATIO = 0.655;
+
+function CardPreview({ card, state }: { card: HoverCard; state: GameState }) {
   const ref = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(430);
   // Largest card that fits the space below the summaries (all card kinds share the same shape).
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const fit = () => setH(Math.max(160, Math.min(520, el.clientHeight - 20, (el.clientWidth - 20) / 0.655)));
+    const fit = () => setH(Math.max(160, Math.min(560, el.clientHeight - 20, (el.clientWidth - 20) / CARD_RATIO)));
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  const scale = h / BASE_HEIGHT;
+  const onBoard = card.played && state.players[card.played.p]?.habitats[card.played.habitat].birds[card.played.index];
+  const content =
+    onBoard && onBoard.id === card.id ? (
+      <PlayedBirdCardDisplay bird={resolvePlayedBird(onBoard)} cardHeight={BASE_HEIGHT} />
+    ) : card.kind === "bird" ? (
+      <BirdCardDisplay bird={getBird(card.id)} cardHeight={BASE_HEIGHT} />
+    ) : card.kind === "bonus" ? (
+      <BonusCardDisplay card={getBonus(card.id)} cardHeight={BASE_HEIGHT} />
+    ) : (
+      <HummingbirdCardDisplay card={getHummingbird(card.id)} cardHeight={BASE_HEIGHT} />
+    );
   return (
-    <div ref={ref} className="absolute inset-0 z-10 flex items-start justify-center pt-2.5 rounded-xl" style={{ background: "rgba(5,30,22,0.97)" }}>
-      {card.kind === "bird" ? (
-        <BirdCardDisplay bird={getBird(card.id)} cardHeight={h} />
-      ) : card.kind === "bonus" ? (
-        <BonusCardDisplay card={getBonus(card.id)} cardHeight={h} />
-      ) : (
-        <HummingbirdCardDisplay card={getHummingbird(card.id)} cardHeight={h} />
-      )}
+    <div
+      ref={ref}
+      data-preview
+      className="absolute inset-0 z-10 flex items-start justify-center pt-2.5 rounded-xl"
+      style={{ background: "rgba(5,30,22,0.97)" }}
+    >
+      <div style={{ width: BASE_HEIGHT * CARD_RATIO * scale, height: h }}>
+        <div
+          style={{
+            transform: `scale(${scale})`,
+            transformOrigin: "top left",
+            width: BASE_HEIGHT * CARD_RATIO,
+          }}
+        >
+          {content}
+        </div>
+      </div>
     </div>
   );
 }
@@ -175,7 +206,7 @@ export function SidePanel({
       </div>
       <div className="relative flex-1 min-h-0">
         <LogPanel log={log} players={state.players} />
-        {hover && <CardPreview card={hover} />}
+        {hover && <CardPreview card={hover} state={state} />}
       </div>
     </div>
   );

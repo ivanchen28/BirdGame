@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 import { resolveIconUrl } from "../icons";
 import type { BonusCard } from "../types";
 
@@ -45,6 +45,26 @@ function parsePointConditions(vp: string | null): { value: string; point: boolea
   }, []);
 }
 
+/**
+ * Points a bonus card would score right now for the player looking at it (provided by the game screen).
+ * The tier they currently reach is shown in gold.
+ */
+export const BonusScoreContext = createContext<((bonusId: number) => number) | null>(null);
+
+const GOLD = "#c8961e";
+const GOLD_ICON = "inline h-[1em] align-middle [filter:sepia(1)_saturate(7)_hue-rotate(-8deg)_brightness(0.95)]";
+
+/** Which condition (tier) the current score corresponds to, or -1. */
+function reachedTier(conditions: { value: string; point: boolean }[][], score: number | undefined): number {
+  if (!score || score <= 0) return -1;
+  const points = conditions.map((c) => Number(c.find((part) => part.point)?.value.match(/\d+/)?.[0] ?? NaN));
+  const exact = points.lastIndexOf(score);
+  if (exact >= 0) return exact;
+  // "N points per …" cards have a single condition: any score means it's reached.
+  const withPoints = points.filter((n) => !Number.isNaN(n)).length;
+  return withPoints === 1 ? points.findIndex((n) => !Number.isNaN(n)) : -1;
+}
+
 interface BonusCardDisplayProps {
   card: BonusCard;
   cardHeight?: number;
@@ -54,6 +74,8 @@ export function BonusCardDisplay({ card, cardHeight = CARD_HEIGHT }: BonusCardDi
   const cardWidth = cardHeight * CARD_RATIO;
 
   const conditions = useMemo(() => parsePointConditions(card.VP), [card.VP]);
+  const scoreFor = useContext(BonusScoreContext);
+  const reached = reachedTier(conditions, scoreFor?.(card.id));
 
   const titleFontSize = useMemo(() => {
     const charCount = card["Bonus card"].replace(/\[.*?\]/g, "1").length;
@@ -130,24 +152,28 @@ export function BonusCardDisplay({ card, cardHeight = CARD_HEIGHT }: BonusCardDi
                 margin: "2% 0",
               }}
             >
-              {condition.map((part, pi) => (
-                <div
-                  key={pi}
-                  className="text-center"
-                  style={
-                    part.point
-                      ? {
-                          fontSize: "1.5em",
-                          lineHeight: "1.8em",
-                          position: "relative",
-                          top: "-8%",
-                        }
-                      : { margin: "0 2px" }
-                  }
-                >
-                  <Iconize text={part.value} />
-                </div>
-              ))}
+              {condition.map((part, pi) => {
+                const gold = ci === reached && part.point;
+                return (
+                  <div
+                    key={pi}
+                    className="text-center"
+                    style={{
+                      ...(part.point
+                        ? {
+                            fontSize: "1.5em",
+                            lineHeight: "1.8em",
+                            position: "relative",
+                            top: "-8%",
+                          }
+                        : { margin: "0 2px" }),
+                      ...(gold ? { color: GOLD } : {}),
+                    }}
+                  >
+                    <Iconize text={part.value} className={gold ? GOLD_ICON : undefined} />
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>
