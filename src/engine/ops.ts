@@ -313,7 +313,6 @@ export function cacheFood(g: Engine, p: number, ref: BirdRef, food: FoodType, n 
       pl.food[food]--;
     }
     bird.cachedFood[food]++;
-    g.emit({ t: "sound", name: "addcounter" });
     g.emit({
       t: "food",
       food,

@@ -205,6 +205,8 @@ export type SoundName =
   | "specialsummon"
   | "activate"
   | "addcounter"
+  | "coinflip"
+  | "gainlp"
   | "draw"
   | "equip"
   | "destroyed"

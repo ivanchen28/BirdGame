@@ -6,6 +6,8 @@ const FILES: Record<SoundName, string> = {
   specialsummon: new URL("../../sound/specialsummon.wav", import.meta.url).href,
   activate: new URL("../../sound/activate.wav", import.meta.url).href,
   addcounter: new URL("../../sound/addcounter.wav", import.meta.url).href,
+  coinflip: new URL("../../sound/coinflip.wav", import.meta.url).href,
+  gainlp: new URL("../../sound/gainlp.wav", import.meta.url).href,
   draw: new URL("../../sound/draw.wav", import.meta.url).href,
   equip: new URL("../../sound/equip.wav", import.meta.url).href,
   destroyed: new URL("../../sound/destroyed.wav", import.meta.url).href,
@@ -62,15 +64,26 @@ export function playSound(name: SoundName, times = 1) {
 }
 
 const isAt = (ids: string[], prefix: string) => ids.some((id) => id.startsWith(prefix));
+/** Row of a hummingbird-track anchor ("track:player:group:row"). */
+const trackRow = (ids: string[]) => Number(ids[0]?.split(":")[3]);
 
 /**
- * The sound for an animation event: explicit cues from the engine, plus sounds that follow from what moves where.
- * (Drawing, discarding, hummingbirds arriving/leaving and the action cube stepping don't need their own cue.)
+ * The sound for an animation event: explicit cues from the engine, plus sounds that follow from what moves where
+ * (food, eggs, track tokens, drawing, discarding, hummingbirds arriving/leaving and the action cube stepping).
  */
 export function soundFor(ev: GameEvent): { name: SoundName; times?: number } | null {
   switch (ev.t) {
     case "sound":
       return { name: ev.name, times: ev.times };
+    case "food":
+      if (isAt(ev.to, "slot:")) return { name: "coinflip" }; // cached on a bird
+      if (isAt(ev.to, "supply:")) return { name: "gainlp" }; // gained, from anywhere
+      return { name: "damage" }; // spent / discarded
+    case "egg":
+      if (isAt(ev.to, "slot:")) return { name: "equip" }; // laid
+      return { name: "damage" }; // removed
+    case "token":
+      return trackRow(ev.to) > trackRow(ev.from) ? { name: "addcounter" } : null;
     case "cube":
       // An action cube moving a space (not the cubes placed on the round-goal board).
       return isAt(ev.to, "goal:") ? null : { name: "phase" };
