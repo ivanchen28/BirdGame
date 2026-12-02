@@ -113,7 +113,12 @@ interface PromptCommon {
 
 export type Prompt = PromptCommon &
   (
-    | { kind: "action"; options: ActionChoice[] }
+    | {
+        kind: "action";
+        options: ActionChoice[];
+        /** Birds that can be played right now; answering { play: id } plays that bird directly. */
+        playable?: number[];
+      }
     | { kind: "handBird"; options: number[] }
     | { kind: "habitat"; options: HabitatType[]; birdId: number }
     | {
@@ -130,8 +135,15 @@ export type Prompt = PromptCommon &
         wildPool: number;
       }
     | { kind: "boardBird"; options: BirdRef[]; purpose: string; owner?: number }
-    | { kind: "feeder"; options: (FeederPick | "reroll")[]; remaining: number; canReroll: boolean }
-    | { kind: "draw"; options: (number | "deck")[]; remaining: number }
+    | {
+        kind: "feeder";
+        /** "reset" (when offered) pays 1 food to reroll the whole birdfeeder first. */
+        options: (FeederPick | "reroll" | "reset")[];
+        remaining: number;
+        canReroll: boolean;
+      }
+    /** "reset" (when offered) pays 1 food to replace the whole tray first. */
+    | { kind: "draw"; options: (number | "deck" | "reset")[]; remaining: number }
     | { kind: "choice"; options: ChoiceOption[] }
     | { kind: "food"; options: FoodType[] }
     | { kind: "handCard"; options: number[] }

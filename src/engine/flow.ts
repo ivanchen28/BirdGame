@@ -183,15 +183,28 @@ function* turnFlow(g: Engine, p: number): Flow {
   s.turnEvents = [];
   pl.pinkUsed = [];
   const options: ActionChoice[] = [];
-  if (birdsPlayable(pl)) options.push("playBird");
+  const playable = playOptionsFor(pl, { isAction: true }).map((o) => o.birdId);
+  if (playable.length) options.push("playBird");
   options.push("forest", "grassland", "wetland");
-  const choice = yield* ask<ActionChoice>(p, { kind: "action", text: "Choose an action", options }, { noAuto: true });
+  // Clicking a playable bird in the hand answers { play: id }: play a bird, with that bird already chosen.
+  const answer = yield* ask<ActionChoice | { play: number }>(
+    p,
+    { kind: "action", text: "Choose an action", options, playable },
+    {
+      noAuto: true,
+      validate: (a) =>
+        (typeof a === "string" && options.includes(a as ActionChoice)) ||
+        (!!a && typeof a === "object" && !Array.isArray(a) && playable.includes((a as { play: number }).play)),
+    },
+  );
+  const choice: ActionChoice = typeof answer === "string" ? answer : "playBird";
+  const preselect = typeof answer === "string" ? undefined : answer.play;
   pl.actionCubes--;
   pl.actionsThisRound.push(choice);
   if (choice === "playBird") {
     g.emit({ t: "cube", color: pl.cubeColor, from: A.cubes(p), to: A.pab(p) });
     pl.playABirdCubes++;
-    yield* playBird(g, p, { isAction: true });
+    yield* playBird(g, p, { isAction: true, preselect });
   } else {
     yield* habitatAction(g, p, choice);
   }
@@ -212,10 +225,6 @@ function settleCubes(g: Engine, p: number) {
     hab.actionCubes++;
     g.emit({ t: "cube", color: pl.cubeColor, from: A.hb(p, h), to: A.usedCubes(p, h) });
   }
-}
-
-function birdsPlayable(pl: Player): boolean {
-  return playOptionsFor(pl, { isAction: true }).length > 0;
 }
 
 function* endOfTurnDiscards(g: Engine, p: number): Flow {
@@ -257,40 +266,30 @@ export function* habitatAction(g: Engine, p: number, h: HabitatType): Flow {
   g.logLine(`${pl.name} chose ${ACTION_LABEL[h].toLowerCase()}.`, p);
   record(g, p, { t: "action", action: h });
 
-  // Optional reset (forest: birdfeeder, wetland: bird tray)
-  if (MAT.hasReset(h, col) && totalFood(spendablePool(pl, "other")) > 0) {
-    const what = h === "forest" ? "birdfeeder" : "bird tray";
-    const choice = yield* ask<string>(
-      p,
-      {
-        kind: "choice",
-        text: `Discard 1 food to reset the ${what}?`,
-        options: [
-          { value: "reset", label: `Reset the ${what}` },
-          { value: "skip", label: "No thanks" },
-        ],
-      },
-      { noAuto: true },
-    );
-    if (choice === "reset") {
-      const f = yield* chooseSpendFood(p, pl, "other", `Discard 1 food to reset the ${what}`);
-      if (f) {
-        spendFoodLast(g, p, f, "other", h);
-        record(g, p, { t: "upgrade", kind: "food", food: f });
-        if (h === "forest") rollAllDice(g, p);
-        else resetTray(g);
-        g.logLine(`${pl.name} reset the ${what}.`, p);
-      }
-    }
-  }
+  // Optional reset (forest: birdfeeder, wetland: bird tray), offered together with the first pick of the
+  // action itself — taking food / drawing straight away just skips it.
+  const what = h === "forest" ? "birdfeeder" : "bird tray";
+  const reset =
+    MAT.hasReset(h, col) && totalFood(spendablePool(pl, "other")) > 0
+      ? function* (): Flow<boolean> {
+          const f = yield* chooseSpendFood(p, pl, "other", `Discard 1 food to reset the ${what}`, FoodTypes, true);
+          if (!f) return false;
+          spendFoodLast(g, p, f, "other", h);
+          record(g, p, { t: "upgrade", kind: "food", food: f });
+          if (h === "forest") rollAllDice(g, p);
+          else resetTray(g);
+          g.logLine(`${pl.name} reset the ${what}.`, p);
+          return true;
+        }
+      : undefined;
 
   // The space's action
-  const gainOne = function* (amount: number) {
-    if (h === "forest") yield* gainFromFeeder(g, p, amount);
+  const gainOne = function* (amount: number, withReset?: () => Flow<boolean>) {
+    if (h === "forest") yield* gainFromFeeder(g, p, amount, { reset: withReset });
     else if (h === "grassland") yield* layEggs(g, p, amount);
-    else yield* drawCards(g, p, amount);
+    else yield* drawCards(g, p, amount, { reset: withReset });
   };
-  yield* gainOne(MAT.baseAmount[col]);
+  yield* gainOne(MAT.baseAmount[col], reset);
 
   // Then the optional exchange(s) on this space for one more
   for (let t = 0; t < MAT.tradeTimes(h, col); t++) {

@@ -129,39 +129,85 @@ export function GameScreen({
 
   // Hand items (my hand), with highlighting for hand prompts
   const me = myIndex != null ? state.players[myIndex] : null;
+  // Hand interactions: answer a hand prompt, play a bird straight from the hand while choosing an action,
+  // or pick cards (to tuck / discard…) right in the hand instead of a pop-up window.
   const handTargets = prompt?.kind === "handBird" || prompt?.kind === "handCard" ? (prompt.options as number[]) : [];
-  const dockItems = useMemo(() => {
+  const playTargets = prompt?.kind === "action" ? (prompt.playable ?? []) : [];
+  const handPool =
+    prompt?.kind === "cards" && me
+      ? prompt.cardKind === "bird"
+        ? me.birdHand
+        : prompt.cardKind === "bonus"
+          ? me.bonusHand
+          : []
+      : [];
+  const handSelect =
+    prompt?.kind === "cards" && prompt.cards.length > 0 && prompt.cards.every((id) => handPool.includes(id)) ? prompt : null;
+  const [handPicked, setHandPicked] = useState<number[]>([]);
+  useEffect(() => setHandPicked([]), [prompt?.id]);
+  const singlePick = !!handSelect && handSelect.min === 1 && handSelect.max === 1;
+  const toggleHandPick = (id: number) => {
+    if (!handSelect) return;
+    if (singlePick) return answer([id]);
+    setHandPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < handSelect.max ? [...p, id] : p));
+  };
+  const pickWingspan = handPicked.reduce((t, id) => t + (Number(getBird(id).Wingspan) || 0), 0);
+
+  const handCard = (id: number, kind: "bird" | "bonus", node: React.ReactNode) => {
+    const pick = kind === "bird" && handTargets.includes(id);
+    const play = kind === "bird" && playTargets.includes(id);
+    const selectable = !!handSelect && handSelect.cardKind === kind && handSelect.cards.includes(id);
+    const selected = selectable && handPicked.includes(id);
+    const busy = handTargets.length > 0 || !!handSelect;
+    const onClick = pick
+      ? () => answer(id)
+      : selectable
+        ? () => toggleHandPick(id)
+        : play
+          ? () => answer({ play: id })
+          : undefined;
+    return (
+      <div
+        title={play ? "Play this bird" : undefined}
+        className={`transition-transform ${
+          pick || selected
+            ? RING
+            : selectable
+              ? "ring-2 ring-yellow-300/50 rounded-lg cursor-pointer"
+              : play
+                ? "rounded-lg cursor-pointer hover:ring-2 hover:ring-yellow-300/70"
+                : busy
+                  ? "opacity-50"
+                  : ""
+        } ${selected ? "-translate-y-3" : ""}`}
+        onClick={
+          onClick
+            ? (e) => {
+                e.stopPropagation();
+                onClick();
+              }
+            : undefined
+        }
+      >
+        {node}
+      </div>
+    );
+  };
+
+  const dockItems = (() => {
     if (!me) return [];
     const bonus = me.bonusHand.map((id) => ({
       key: `bonus-${id}`,
       baseWidth: BONUS_CARD_WIDTH,
-      render: (h: number) => <BonusCardDisplay card={getBonus(id)} cardHeight={h} />,
+      render: (h: number) => handCard(id, "bonus", <BonusCardDisplay card={getBonus(id)} cardHeight={h} />),
     }));
-    const birds = me.birdHand.map((id) => {
-      const target = handTargets.includes(id);
-      return {
-        key: `bird-${id}`,
-        baseWidth: HAND_CARD_WIDTH,
-        render: (h: number) => (
-          <div
-            className={target ? RING : handTargets.length ? "opacity-50" : ""}
-            onClick={
-              target
-                ? (e) => {
-                    e.stopPropagation();
-                    answer(id);
-                  }
-                : undefined
-            }
-          >
-            <BirdCardDisplay bird={getBird(id)} cardHeight={h} />
-          </div>
-        ),
-      };
-    });
+    const birds = me.birdHand.map((id) => ({
+      key: `bird-${id}`,
+      baseWidth: HAND_CARD_WIDTH,
+      render: (h: number) => handCard(id, "bird", <BirdCardDisplay bird={getBird(id)} cardHeight={h} />),
+    }));
     return [...bonus, ...birds];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me?.bonusHand, me?.birdHand, handTargets.join(","), prompt?.id]);
+  })();
 
   // Someone else's hand, from their side of the table: card backs only.
   const viewedIsMe = myIndex != null && viewing === myIndex;
@@ -198,11 +244,11 @@ export function GameScreen({
 
   const feederPicks =
     prompt?.kind === "feeder"
-      ? (prompt.options.filter((o) => o !== "reroll") as FeederPick[])
+      ? (prompt.options.filter((o) => o !== "reroll" && o !== "reset") as FeederPick[])
       : prompt?.kind === "die"
         ? prompt.options.map((id) => ({ die: id, food: "seed" as const }))
         : undefined;
-  const trayTargets = prompt?.kind === "draw" ? (prompt.options.filter((o) => o !== "deck") as number[]) : undefined;
+  const trayTargets = prompt?.kind === "draw" ? (prompt.options.filter((o) => typeof o === "number") as number[]) : undefined;
   const deckTarget = prompt?.kind === "draw" && prompt.options.includes("deck");
   const gardenTargets = prompt?.kind === "garden" ? (prompt.options.filter((o) => o !== "deck") as number[]) : undefined;
   const hbDeckTarget = prompt?.kind === "garden" && prompt.options.includes("deck");
@@ -221,6 +267,16 @@ export function GameScreen({
         onMouseLeave={() => setHover(null)}
       >
         <PromptBar
+          handSelect={
+            handSelect && !singlePick
+              ? {
+                  count: handPicked.length,
+                  wingspan:
+                    handSelect.maxTotalWingspan != null ? { total: pickWingspan, max: handSelect.maxTotalWingspan } : undefined,
+                  onConfirm: () => answer(handPicked),
+                }
+              : undefined
+          }
           prompt={prompt}
           state={state}
           waitingText={waitingText}
@@ -453,7 +509,9 @@ export function GameScreen({
             waiting={setupWaiting}
           />
         )}
-        {prompt?.kind === "cards" && <CardPickModal key={prompt.id} prompt={prompt} onSubmit={(a) => view.answer(prompt, a)} />}
+        {prompt?.kind === "cards" && !handSelect && (
+          <CardPickModal key={prompt.id} prompt={prompt} onSubmit={(a) => view.answer(prompt, a)} />
+        )}
         {state.phase === "ended" && showFinal && <FinalScores state={state} onClose={() => setShowFinal(false)} />}
         {state.phase === "ended" && !showFinal && (
           <button

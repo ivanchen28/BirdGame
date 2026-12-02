@@ -92,6 +92,9 @@ export function useGame(game: GameInfo, myName: string | null): GameView {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actions, key]);
 
+  const framesRef = useRef<EventFrame[]>([]);
+  framesRef.current = frames;
+
   // Frames collected during render are moved into state after commit.
   useEffect(() => {
     if (resetDisplay.current) {
@@ -103,12 +106,12 @@ export function useGame(game: GameInfo, myName: string | null): GameView {
     if (pendingFrames.current.length) {
       const add = pendingFrames.current;
       pendingFrames.current = [];
+      // Track them right away too, so the "queue drained" check below doesn't jump to the final state first.
+      framesRef.current = [...framesRef.current, ...add];
       setFrames((f) => [...f, ...add]);
     }
   });
 
-  const framesRef = useRef<EventFrame[]>([]);
-  framesRef.current = frames;
   const consumeFrame = useCallback((frame: EventFrame) => {
     // Ignore stale completions (the queue may have been reset while this frame was animating).
     if (framesRef.current[0] !== frame) return;
@@ -125,7 +128,7 @@ export function useGame(game: GameInfo, myName: string | null): GameView {
 
   // When the queue drains, make sure we show exactly the engine's state.
   useEffect(() => {
-    if (frames.length === 0 && pendingFrames.current.length === 0 && cache.current) {
+    if (frames.length === 0 && framesRef.current.length === 0 && pendingFrames.current.length === 0 && cache.current) {
       setShown((s) => (s && JSON.stringify(s) === JSON.stringify(engine.state) ? s : structuredClone(engine.state)));
     }
   }, [frames.length, engine, actions]);

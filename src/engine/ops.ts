@@ -481,11 +481,18 @@ export function* gainFromFeeder(
   g: Engine,
   p: number,
   n: number,
-  opts: { foods?: readonly FoodType[]; optional?: boolean; text?: string } = {},
+  opts: {
+    foods?: readonly FoodType[];
+    optional?: boolean;
+    text?: string;
+    /** Offered alongside the first pick: pay to reroll the birdfeeder first. Returns whether it happened. */
+    reset?: () => Flow<boolean>;
+  } = {},
 ): Flow<FoodType[]> {
   const s = g.state;
   const pl = s.players[p];
   const gained: FoodType[] = [];
+  let reset = opts.reset;
   while (gained.length < n) {
     if (s.feederDice.length === 0) {
       rollAllDice(g);
@@ -498,12 +505,12 @@ export function* gainFromFeeder(
         .map((food) => ({ die: d.id, food })),
     );
     if (picks.length === 0 && !canReroll) break;
-    const answer = yield* ask<FeederPick | "reroll" | null>(
+    const answer = yield* ask<FeederPick | "reroll" | "reset" | null>(
       p,
       {
         kind: "feeder",
         text: opts.text ?? `Take ${n - gained.length} food from the birdfeeder`,
-        options: [...picks, ...(canReroll ? (["reroll"] as const) : [])],
+        options: [...picks, ...(canReroll ? (["reroll"] as const) : []), ...(reset ? (["reset"] as const) : [])],
         remaining: n - gained.length,
         canReroll,
         optional: true,
@@ -512,6 +519,13 @@ export function* gainFromFeeder(
       { noAuto: true },
     );
     if (answer === null) break;
+    if (answer === "reset") {
+      const r = reset!;
+      reset = undefined;
+      if (!(yield* r())) reset = r; // backed out of paying: keep offering it
+      continue;
+    }
+    reset = undefined;
     if (answer === "reroll") {
       rollAllDice(g);
       g.logLine(`${pl.name} rerolled the birdfeeder.`, p);
@@ -554,23 +568,37 @@ export function* layEggs(
   return laid;
 }
 
-export function* drawCards(g: Engine, p: number, n: number, opts: { trayOnly?: boolean } = {}): Flow<number> {
+export function* drawCards(
+  g: Engine,
+  p: number,
+  n: number,
+  opts: { trayOnly?: boolean; /** Offered alongside the first draw: pay to replace the tray first. */ reset?: () => Flow<boolean> } = {},
+): Flow<number> {
   const s = g.state;
   const pl = s.players[p];
   let drawn = 0;
+  let reset = opts.reset;
   const fromTray: string[] = [];
   let fromDeck = 0;
   while (drawn < n) {
     const trayIdx = s.birdTray.map((id, i) => (id != null ? i : -1)).filter((i) => i >= 0);
     const deckAvailable = !opts.trayOnly && s.birdDeck.length + s.birdDiscard.length > 0;
-    const options: (number | "deck")[] = [...trayIdx, ...(deckAvailable ? (["deck"] as const) : [])];
+    const options: (number | "deck" | "reset")[] = [...trayIdx, ...(deckAvailable ? (["deck"] as const) : [])];
     if (options.length === 0) break;
-    const choice = yield* ask<number | "deck">(p, {
+    if (reset) options.push("reset");
+    const choice = yield* ask<number | "deck" | "reset">(p, {
       kind: "draw",
       text: `Draw ${n - drawn} card${n - drawn === 1 ? "" : "s"}${opts.trayOnly ? " from the tray" : " — from the tray or the deck"}`,
       options,
       remaining: n - drawn,
     });
+    if (choice === "reset") {
+      const r = reset!;
+      reset = undefined;
+      if (!(yield* r())) reset = r; // backed out of paying: keep offering it
+      continue;
+    }
+    reset = undefined;
     if (choice === "deck") {
       if (!deckToHand(g, p)) break;
       fromDeck++;
@@ -690,6 +718,8 @@ export interface PlayOptions {
   source?: { cards: number[]; from: "hand" | "tray" | "drawn" };
   /** Place on the play-a-bird row (true for the normal action). */
   isAction?: boolean;
+  /** The bird was already picked (clicked in the hand while choosing an action). */
+  preselect?: number;
   /** Restrict to a column (play in this column). */
   column?: number;
   text?: string;
@@ -841,7 +871,9 @@ export function* playBird(g: Engine, p: number, opts: PlayOptions = {}): Flow<nu
     return null;
   }
   let chosenId: number | null;
-  if (opts.source && opts.source.from !== "hand") {
+  if (opts.preselect != null && playable.some((o) => o.birdId === opts.preselect)) {
+    chosenId = opts.preselect;
+  } else if (opts.source && opts.source.from !== "hand") {
     const picked = yield* chooseCards(p, opts.text ?? "Choose a bird to play (or none)", "bird", playable.map((o) => o.birdId), 0, 1);
     chosenId = picked[0] ?? null;
   } else {
@@ -875,7 +907,7 @@ export function* playBird(g: Engine, p: number, opts: PlayOptions = {}): Flow<nu
       purpose: "target",
       text: mode === "onTop" ? `Choose a bird to cover with your ${name}` : `Choose a forest bird to replace with your ${name}`,
       options: mode === "onTop" ? choice.onTop : choice.replace,
-    }))!;
+    }, { noAuto: true }))!;
     let paid: string[] = [];
     if (mode === "replace") paid = yield* payFood(g, p, adjustedBird(original, opts).bird, name, "forest");
     const fromAnchor = takeFromSource(g, p, chosenId, opts);
@@ -899,12 +931,12 @@ export function* playBird(g: Engine, p: number, opts: PlayOptions = {}): Flow<nu
     return chosenId;
   }
 
-  const habitat = yield* ask<HabitatType>(p, {
-    kind: "habitat",
-    text: `Choose a habitat for your ${name}`,
-    options: choice.habitats,
-    birdId: chosenId,
-  });
+  // Always let the player place it, even when only one spot is legal.
+  const habitat = yield* ask<HabitatType>(
+    p,
+    { kind: "habitat", text: `Choose a habitat for your ${name}`, options: choice.habitats, birdId: chosenId },
+    { noAuto: true },
+  );
   const col = slotsUsed(pl, habitat);
   const adjusted = adjustedBird(original, opts);
   let bird = adjusted.bird;

@@ -72,7 +72,7 @@ describe("player choices are never skipped", () => {
     expect(pl.hummingbirdTrack[coveredGroup]).toBe(before + 1);
   });
 
-  it("a space runs reset, then its action, then the exchange; the cube waits on the hummingbird space", () => {
+  it("a space offers the reset with its action, then the exchange; the cube waits on the hummingbird space", () => {
     const s = playing();
     const pl = s.players[0];
     const plain = allBirdIds
@@ -86,21 +86,93 @@ describe("player choices are never skipped", () => {
     const order: string[] = [];
     for (let guard = 0; guard < 20 && g.pending.length; guard++) {
       const q = g.pending[0];
-      if (q.kind === "choice" && q.options.some((o) => o.value === "reset")) {
-        order.push("reset");
-        g.apply({ p: 0, id: q.id, a: "skip" });
-      } else if (q.kind === "draw") {
-        order.push("draw");
+      if (q.kind === "draw") {
+        order.push(q.options.includes("reset") ? "draw (reset offered)" : "draw");
         g.apply({ p: 0, id: q.id, a: "deck" });
       } else if (q.kind === "choice" && q.options.some((o) => o.value === "nectar")) {
         order.push("exchange");
         g.apply({ p: 0, id: q.id, a: "nectar" });
       } else break;
     }
-    expect(order).toEqual(["reset", "draw", "draw", "exchange", "draw"]);
+    expect(order).toEqual(["draw (reset offered)", "draw", "exchange", "draw"]);
     expect(pl.food.nectar).toBe(0);
     // Now on the hummingbird action: the cube sits on the hummingbird space, not yet at the bottom.
     expect(pl.habitats.wetland.activeCube).toBe(0);
     expect(pl.habitats.wetland.actionCubes).toBe(0);
+  });
+
+  it("the reset is offered on the first draw itself: drawing straight away skips it, choosing it resets first", () => {
+    const setup = () => {
+      const s = playing();
+      const pl = s.players[0];
+      const plain = allBirdIds.filter((id) => getBird(id).Wetland && getBird(id).Color !== "brown" && !isSideways(getBird(id))).slice(0, 1);
+      pl.habitats.wetland.birds = plain.map((id) => toPlayedBirdState(id)); // column 1: has the reset
+      pl.food = { invertebrate: 0, seed: 1, fish: 0, fruit: 0, rodent: 0, nectar: 0 };
+      const g = new Engine(s, function* (eng) {
+        yield* habitatAction(eng, 0, "wetland");
+      });
+      return { s, pl, g };
+    };
+    // Draw straight away: no separate "reset?" question, and no food spent.
+    {
+      const { pl, g } = setup();
+      const q = g.pending[0];
+      expect(q.kind).toBe("draw");
+      expect(q.kind === "draw" && q.options).toContain("reset");
+      g.apply({ p: 0, id: q.id, a: "deck" });
+      const next = g.pending[0];
+      expect(next.kind === "draw" && next.options.includes("reset")).toBe(false);
+      expect(pl.food.seed).toBe(1);
+    }
+    // Reset first: pay the food, the tray is replaced, then draw.
+    {
+      const { s, pl, g } = setup();
+      const before = [...s.birdTray];
+      g.apply({ p: 0, id: g.pending[0].id, a: "reset" });
+      const food = g.pending[0];
+      expect(food.kind).toBe("food");
+      g.apply({ p: 0, id: food.id, a: "seed" });
+      expect(pl.food.seed).toBe(0);
+      expect(s.birdTray).not.toEqual(before);
+      expect(g.pending[0].kind).toBe("draw");
+    }
+  });
+
+  it("clicking a playable bird in the hand while choosing an action plays that bird", () => {
+    for (const seed of ["hand-a", "hand-b", "hand-c", "hand-d", "hand-e"]) {
+      const e = createEngine({ seed, players: [{ name: "A", color: "#f00" }] });
+      const setup = e.pending[0];
+      if (setup.kind !== "setup") throw new Error("expected setup");
+      // Keep 1 bird; discard 1 non-nectar food.
+      const food = (["invertebrate", "seed", "fish", "fruit", "rodent"] as const).find((f) => e.state.players[0].food[f] > 0)!;
+      e.apply({ p: 0, id: setup.id, a: { birds: [setup.birds[0]], bonus: setup.bonus[0], discard: [food] } });
+      const action = e.pending[0];
+      if (action.kind !== "action" || !action.playable?.length) continue;
+      const bird = action.playable[0];
+      expect(e.apply({ p: 0, id: action.id, a: { play: 999999 } }).ok).toBe(false);
+      expect(e.apply({ p: 0, id: action.id, a: { play: bird } }).ok).toBe(true);
+      expect(e.pending[0].kind).not.toBe("handBird");
+      expect(e.pending[0].kind).not.toBe("action");
+      return;
+    }
+    throw new Error("no seed gave a playable starting bird");
+  });
+
+  it("asks where to place a bird even when only one habitat is possible", () => {
+    const s = playing();
+    const pl = s.players[0];
+    const forestOnly = allBirdIds.find((id) => {
+      const b = getBird(id);
+      return b.Forest && !b.Grassland && !b.Wetland && !b.OrFoodCost && JSON.stringify(b.Food) === JSON.stringify(["seed"]);
+    })!;
+    pl.birdHand = [forestOnly];
+    pl.food = { invertebrate: 0, seed: 1, fish: 0, fruit: 0, rodent: 0, nectar: 0 };
+    const g = new Engine(s, function* (eng) {
+      yield* playBird(eng, 0, { isAction: true });
+    });
+    g.apply({ p: 0, id: g.pending[0].id, a: forestOnly });
+    const where = g.pending[0];
+    expect(where.kind).toBe("habitat");
+    expect(where.kind === "habitat" && where.options).toEqual(["forest"]);
   });
 });
