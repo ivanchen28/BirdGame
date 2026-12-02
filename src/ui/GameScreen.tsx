@@ -28,6 +28,7 @@ import { HandRow } from "./HandRow";
 import { FinalScores } from "./FinalScores";
 import { Draggable, resetLayout, useLayoutChanged } from "./Draggable";
 import { SidePanel, type HoverCard } from "./SidePanel";
+import { setSoundEnabled, useSoundEnabled } from "./sounds";
 import { PromptBar } from "./PromptBar";
 import { SetupModal } from "./SetupModal";
 
@@ -74,6 +75,7 @@ export function GameScreen({
   const [hover, setHover] = useState<HoverCard | null>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
   const layoutChanged = useLayoutChanged();
+  const soundOn = useSoundEnabled();
 
   // Any card under the pointer (hand, board, tray, discard…) is previewed in the side panel.
   const onPointerOver = (e: React.MouseEvent) => {
@@ -472,6 +474,10 @@ export function GameScreen({
                 <label className="flex items-center gap-1 cursor-pointer" title="Show whoever is taking their turn">
                   <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
                   follow turn
+                </label>
+                <label className="flex items-center gap-1 cursor-pointer" title="Sound effects">
+                  <input type="checkbox" checked={soundOn} onChange={(e) => setSoundEnabled(e.target.checked)} />
+                  sound
                 </label>
                 {layoutChanged && (
                   <button

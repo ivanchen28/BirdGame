@@ -182,6 +182,7 @@ function* turnFlow(g: Engine, p: number): Flow {
   const pl = s.players[p];
   s.turnEvents = [];
   pl.pinkUsed = [];
+  g.emit({ t: "sound", name: "nextturn" });
   const options: ActionChoice[] = [];
   const playable = playOptionsFor(pl, { isAction: true }).map((o) => o.birdId);
   if (playable.length) options.push("playBird");
@@ -345,7 +346,9 @@ function* brownPass(g: Engine, p: number, h: HabitatType, ids: number[]): Flow<H
   for (const id of ids) {
     const ref = locate(pl, id);
     if (!ref || ref.habitat !== h) continue;
-    hab.activeCube = columnOf(pl, ref) + 1;
+    const col = columnOf(pl, ref) + 1;
+    if (hab.activeCube !== col) g.emit({ t: "sound", name: "phase" }); // the cube steps to the next bird
+    hab.activeCube = col;
     g.emit({ t: "pulse", at: A.slot(p, h, ref.index) });
     yield* activateBrown(g, p, id);
     const to = turnFlags.redirect;

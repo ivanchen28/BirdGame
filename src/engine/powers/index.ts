@@ -47,6 +47,7 @@ function* run(g: Engine, p: number, birdId: number, color: string): Flow<boolean
     g.logLine(`${birdName(birdId)}: power not automated yet — "${text}"`, p);
     return false;
   }
+  g.emit({ t: "sound", name: "activate" });
   g.emit({ t: "pulse", at: [`bird:${birdId}`] });
   return yield* effect(ctx(g, p, birdId));
 }
@@ -112,6 +113,7 @@ export function* pinkPass(g: Engine, actor: number): Flow {
         const c = ctx(g, p, b.id);
         if (!power.when(events, c, actor)) continue;
         pl.pinkUsed.push(b.id);
+        g.emit({ t: "sound", name: "activate" });
         g.emit({ t: "pulse", at: [`slot:${p}:${h}:${pl.habitats[h].birds.indexOf(b)}`, `ptab:${p}`] });
         g.logLine(`${pl.name}'s ${bird["Common name"]} reacts (pink power).`, p);
         yield* power.effect({ ...c, actor } as Ctx);

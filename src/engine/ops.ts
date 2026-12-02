@@ -136,6 +136,7 @@ export function drawFromBirdDeck(g: Engine): number | null {
     if (s.birdDiscard.length === 0) return null;
     s.birdDeck = shuffleInPlace(s.rng, s.birdDiscard);
     s.birdDiscard = [];
+    g.emit({ t: "sound", name: "deck" });
     g.logLine("The bird deck ran out — the discard pile was shuffled into a new deck.");
   }
   g.reveal();
@@ -185,6 +186,7 @@ export function drawFromHummingbirdDeck(g: Engine): number | null {
     if (s.hummingbirdDiscard.length === 0) return null;
     s.hummingbirdDeck = shuffleInPlace(s.rng, s.hummingbirdDiscard);
     s.hummingbirdDiscard = [];
+    g.emit({ t: "sound", name: "deck" });
   }
   g.reveal();
   return s.hummingbirdDeck.shift() ?? null;
@@ -221,6 +223,7 @@ export function drawBonusCards(g: Engine, n: number): number[] {
       if (s.bonusDiscard.length === 0) break;
       s.bonusDeck = shuffleInPlace(s.rng, s.bonusDiscard);
       s.bonusDiscard = [];
+      g.emit({ t: "sound", name: "deck" });
     }
     g.reveal();
     out.push(s.bonusDeck.shift()!);
@@ -238,6 +241,7 @@ export function rollAllDice(g: Engine, resetBy?: number) {
   s.takenDice = [];
   s.feederRolls++;
   g.reveal();
+  g.emit({ t: "sound", name: "diceroll", times: 5 });
   g.emit({ t: "roll" });
   if (resetBy != null) record(g, resetBy, { t: "reset", faces: s.feederDice.map((d) => d.currentFace) });
 }
@@ -309,6 +313,7 @@ export function cacheFood(g: Engine, p: number, ref: BirdRef, food: FoodType, n 
       pl.food[food]--;
     }
     bird.cachedFood[food]++;
+    g.emit({ t: "sound", name: "addcounter" });
     g.emit({
       t: "food",
       food,
@@ -460,6 +465,7 @@ export function tuckCard(g: Engine, p: number, ref: BirdRef, cardId: number, fro
   const pl = g.state.players[p];
   const bird = birdAt(pl, ref);
   bird.tuckedCardIds.push(cardId);
+  g.emit({ t: "sound", name: "set" });
   g.emit({ t: "card", kind: "bird", cardId, faceUp: false, from, to: A.slot(p, ref.habitat, ref.index) });
   record(g, p, { t: "tuck", onBirdId: bird.id });
 }
@@ -922,6 +928,7 @@ export function* playBird(g: Engine, p: number, opts: PlayOptions = {}): Flow<nu
       g.logLine(`${pl.name} replaced ${birdName(old.id)} with ${name}${paid.length ? ` (paid ${paid.join(", ")})` : ""}.`, p);
     }
     pl.habitats[target.habitat].birds[target.index] = fresh;
+    g.emit({ t: "sound", name: "specialsummon" });
     g.emit({ t: "card", kind: "bird", cardId: chosenId, faceUp: true, from: fromAnchor, to: A.slot(p, target.habitat, target.index) });
     if (mode === "replace") {
       for (let i = 0; i < 4; i++) layEggOn(g, p, target);
@@ -967,6 +974,9 @@ export function* playBird(g: Engine, p: number, opts: PlayOptions = {}): Flow<nu
   const fresh = toPlayedBirdState(chosenId);
   if (isSideways(original)) fresh.span = 2;
   pl.habitats[habitat].birds.push(fresh);
+  // A normal turn's play from the hand "summons"; plays granted by powers are special summons.
+  const special = !opts.isAction || (!!opts.source && opts.source.from !== "hand");
+  g.emit({ t: "sound", name: special ? "specialsummon" : "summon" });
   g.emit({ t: "card", kind: "bird", cardId: chosenId, faceUp: true, from: fromAnchor, to: A.slot(p, habitat, index) });
   for (const id of cardPayment) tuckCard(g, p, { habitat, index }, id, A.hand(p));
   const costs = [

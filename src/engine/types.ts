@@ -195,7 +195,25 @@ export type GameEvent =
   | { t: "cube"; color: string; from: string[]; to: string[] }
   | { t: "token"; group: HummingbirdGroup; from: string[]; to: string[] }
   | { t: "pulse"; at: string[] }
-  | { t: "roll" };
+  | { t: "roll" }
+  /** A sound cue (played in order with the animations; `times` plays overlapping copies a moment apart). */
+  | { t: "sound"; name: SoundName; times?: number };
+
+/** Sound effects, named after their files in /sound. Some are also inferred from other events (see the UI's sounds.ts). */
+export type SoundName =
+  | "summon"
+  | "specialsummon"
+  | "activate"
+  | "addcounter"
+  | "draw"
+  | "equip"
+  | "destroyed"
+  | "set"
+  | "diceroll"
+  | "phase"
+  | "nextturn"
+  | "damage"
+  | "deck";
 
 export interface EventFrame {
   event: GameEvent;

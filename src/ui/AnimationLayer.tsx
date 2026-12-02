@@ -3,6 +3,7 @@ import { getHummingbird } from "../cardLookup";
 import type { EventFrame, GameEvent } from "../engine/types";
 import { birdImageUrl, foodUrl, hummingbirdUrl, iconUrl } from "../icons";
 import { findAnchor } from "./anchors";
+import { playSound, soundFor } from "./sounds";
 
 const birdBackUrl = new URL("../../assets/cards/backgrounds/bird-background.jpg", import.meta.url).href;
 const bonusBackUrl = new URL("../../assets/cards/backgrounds/bonus-background.jpg", import.meta.url).href;
@@ -160,8 +161,11 @@ export function AnimationLayer({
     const hidden = document.visibilityState === "hidden";
     const ms = hidden ? 0 : durationFor(frames.length, speed);
     busy.current = true;
+    // Sounds play with their animation (not when catching up instantly, e.g. a hidden tab or speed "Off").
+    const cue = ms > 0 ? soundFor(ev) : null;
+    if (cue) playSound(cue.name, cue.times);
     let p: Promise<void>;
-    if (ev.t === "log") p = Promise.resolve();
+    if (ev.t === "log" || ev.t === "sound") p = Promise.resolve();
     else if (ev.t === "pulse") p = pulse(ev.at, ms);
     else if (ev.t === "roll") p = ms === 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, 650 / speed));
     else p = flyGhost(layerRef.current, ev, ms);
